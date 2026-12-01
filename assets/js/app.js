@@ -1,0 +1,583 @@
+'use strict';
+const $ = selector => document.querySelector(selector);
+const view = $('#view');
+const nav = $('#nav');
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+if (standalone && !sessionStorage.getItem('eq-splash')) {
+  $('#splash').hidden = false;
+  sessionStorage.setItem('eq-splash', '1');
+  setTimeout(() => { $('#splash').hidden = true; }, 1050);
+}
+const theme = localStorage.getItem('eq-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+function applyTheme(value) {
+  document.documentElement.dataset.theme = value;
+  $('#theme').textContent = value === 'dark' ? '☀ Açıq' : '☾ Qaranlıq';
+}
+applyTheme(theme);
+$('#theme').onclick = () => {
+  const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('eq-theme', value);
+  applyTheme(value);
+};
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
+const db = window.supabase?.createClient(EQ_CONFIG.url, EQ_CONFIG.key);
+const roles = {citizen:'Vətəndaş',dispatcher:'Dispetçer',engineer:'Baş mühəndis',deputy:'Müavin',crew:'İcraçı / briqada',director:'Rayon müdiri',admin:'Mərkəzi administrator'};
+const categories = {irrigation:'Suvarma',drinking:'İçməli su',restoration:'Su bərpa işləri'};
+const kinds = {irrigation:['Suvarma kanalında sızma','Suvarma xəttində qəza','Digər suvarma problemi'],drinking:['İçməli su xəttində qəza','Su sayğacı problemi','Su təchizatı problemi'],restoration:['Nasos stansiyasında nasazlıq','Su xəttində bərpa işi','Digər texniki iş']};
+const statuses = {new:['Yeni müraciət','✦'],pending:['Gözləmədə','◷'],assigned:['Yönləndirilib','➜'],accepted:['Qəbul edilib','✓'],progress:['İcradadır','⚙'],completed:['İcra edilib','✓'],overdue:['Gecikib','!'],rejected:['Rədd edilib','×'],archived:['Arxivləşdirilib','▤']};
+const paths = {
+  home:'M3 10l9-7 9 7v10H3z M9 20v-6h6v6',
+  list:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',
+  bell:'M5 18h14l-2-4V8a5 5 0 0 0-10 0v6z M10 21h4',
+  user:'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M4 21a8 7 0 0 1 16 0',
+  map:'M12 22s7-7 7-13a7 7 0 1 0-14 0c0 6 7 13 7 13z M12 12a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  water:'M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13z M8 15a4 4 0 0 0 4 4',
+  chart:'M4 3v17h17 M8 16v-4 M13 16V8 M18 16V5',
+  admin:'M12 2l8 4v7c0 4-5 8-8 9-3-1-8-5-8-9V6z M9 12l2 2 4-5',
+  phone:'M7 3H4c-2 8 9 19 17 17v-4l-5-2-2 2a15 15 0 0 1-6-6l2-2z'
+};
+const icon = key => '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[key] + '"/></svg>';
+const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let session, profile, districts = [], leaflet, routeGeneration = 0, authMode = 'login', toastTimer, reportDraft;
+const b = (label, href, key) => '<a class="button" href="#' + href + '">' + (key ? icon(key) : '') + label + '</a>';
+const page = (title, extra = '') => '<div class="page-head"><h1>' + title + '</h1>' + extra + '</div>';
+const options = (o, selected) => Object.entries(o).map(([id,name]) => '<option value="' + esc(id) + '"' + (String(id) === String(selected) ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
+const districtOptions = selected => options(Object.fromEntries(districts.map(d => [d.id,d.name])), selected);
+const district = id => districts.find(d => d.id === id);
+const field = (label, name, type, attrs = '') => '<label>' + label + '<input name="' + name + '" type="' + type + '" ' + attrs + '></label>';
+const select = (label, name, choices) => '<label>' + label + '<select name="' + name + '" required>' + choices + '</select></label>';
+const data = async promise => { const res = await promise; if (res.error) throw res.error; return res.data; };
+const rpc = (name, args) => data(db.rpc('eq_' + name, args));
+const manager = () => ['admin','director','dispatcher'].includes(profile.role);
+const code = r => 'EQ-' + String(r.number).padStart(6,'0');
+const terminal = r => ['completed','rejected','archived'].includes(r.status);
+const overdue = r => ['assigned','accepted','progress'].includes(r.status) && r.deadline && new Date(r.deadline) < new Date();
+function badge(status) {
+  const [label, sign] = statuses[status];
+  return '<span class="badge ' + status + '" style="--badge:var(--status-' + status + ')"><span aria-hidden="true">' + sign + '</span>' + label + '</span>';
+}
+const date = time => time ? new Intl.DateTimeFormat('az-AZ',{dateStyle:'short',timeStyle:'short',timeZone:'Asia/Baku'}).format(new Date(time)) : '—';
+function notify(message) {
+  const toast = $('#toast');
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toast.hidden = true; }, 4800);
+}
+function onForm(id, callback) {
+  const form = $(id);
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const submit = event.submitter;
+    if (submit) submit.disabled = true;
+    try { await callback(new FormData(form),form); }
+    catch (error) { notify(error.message || String(error)); }
+    finally { if (submit) submit.disabled = false; }
+  };
+}
+const go = route => location.hash.slice(1) === route ? render() : (location.hash = route);
+function navLinks(route) {
+  const list = profile.role === 'citizen'
+    ? [['home','Ana səhifə','home'],['reports','Müraciətlər','list'],['notifications','Bildirişlər','bell'],['profile','Profil','user']]
+    : [['home','İcmal','home'],['reports','Müraciətlər','list'],['map','Xəritə','map'], ...(manager() ? [['analytics','Hesabat','chart']] : []), ...(profile.role === 'admin' ? [['admin','İdarəetmə','admin']] : []),['notifications','Bildirişlər','bell'],['profile','Profil','user']];
+  nav.innerHTML = list.map(([path,label,key]) => '<a href="#' + path + '"' + (route === path ? ' aria-current="page"' : '') + '>' + icon(key) + '<span>' + label + '</span>' + (path === 'notifications' ? '<span class="count" id="unread" hidden></span>' : '') + '</a>').join('');
+}
+async function init() {
+  if (!db) throw Error('Əlaqə modulu yüklənmədi. İnternet bağlantısını yoxlayın.');
+  session = (await data(db.auth.getSession())).session;
+  [districts,profile] = await Promise.all([
+    data(db.from('eq_districts').select().order('name')),
+    session ? data(db.from('eq_profiles').select().eq('id',session.user.id).maybeSingle()) : null
+  ]);
+  await render();
+}
+async function render() {
+  const generation = ++routeGeneration;
+  if (leaflet) { leaflet.remove(); leaflet = null; }
+  const route = location.hash.slice(1) || 'home';
+  $('#identity').textContent = profile ? (district(profile.district_id)?.name || '') + ' · ' + roles[profile.role] : '';
+  nav.hidden = !profile;
+  if (!session) return auth();
+  if (!profile) return profilePage(true);
+  view.oninput = null;
+  navLinks(route.startsWith('report/') ? 'reports' : route);
+  view.innerHTML = '<p class="muted">Yüklənir…</p>';
+  try {
+    if (route === 'home') return await home(generation);
+    if (route === 'new' && profile.role === 'citizen') return newReport();
+    if (route === 'profile') return profilePage(false);
+    if (route === 'reports' || route === 'map' || (route === 'analytics' && manager())) {
+      const reports = await getReports();
+      if (generation !== routeGeneration) return;
+      if (route === 'reports') return reportsPage(reports);
+      if (route === 'map') return mapPage(reports);
+      return analytics(reports);
+    }
+    if (route.startsWith('report/')) return await reportDetail(route.slice(7), generation);
+    if (route === 'notifications') return await notifications(generation);
+    if (route === 'admin' && profile.role === 'admin') return await admin(generation);
+    go('home');
+  } catch (error) {
+    if (generation === routeGeneration) errorView(error);
+  } finally {
+    if (generation === routeGeneration && route !== 'notifications') updateUnread(generation).catch(() => {});
+  }
+}
+function errorView(error) {
+  view.innerHTML = '<section class="panel"><h1>Məlumat açıla bilmədi</h1><p>' + esc(error.message) + '</p><button id="retry">Yenidən yoxla</button></section>';
+  $('#retry').onclick = () => init().catch(errorView);
+}
+function auth() {
+  const signup = authMode === 'signup';
+  view.innerHTML = '<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>ADSEA e-Qəza</h1><div class="switch"><button id="login" class="' + (signup ? 'ghost' : '') + '">Daxil ol</button><button id="signup" class="' + (signup ? '' : 'ghost') + '">Qeydiyyat</button></div><form id="auth">' +
+    field('E-poçt','email','email','required autocomplete="email"') + field('Şifrə','password','password','required minlength="8" autocomplete="' + (signup?'new-password':'current-password') + '"') +
+    (signup ? '<label class="check"><input required type="checkbox">Müraciətin aidiyyəti su idarəsinə göndərilməsi üçün məlumatlarımın işlənməsinə razıyam.</label>' : '') +
+    '<button type="submit">' + (signup ? 'Qeydiyyatdan keç' : 'Daxil ol') + '</button></form><p id="auth-info" class="muted" aria-live="polite"></p></section>';
+  $('#signup').onclick = () => { authMode = 'signup'; auth(); };
+  $('#login').onclick = () => { authMode = 'login'; auth(); };
+  onForm('#auth', async values => {
+    const credentials = {email:String(values.get('email')).trim(),password:values.get('password')};
+    const result = signup ? await data(db.auth.signUp({...credentials,options:{emailRedirectTo:new URL('./',location.href).href}})) : await data(db.auth.signInWithPassword(credentials));
+    if (result.session) { await init(); return; }
+    $('#auth-info').textContent = 'E-poçtunuza göndərilən təsdiq keçidini açın, sonra daxil olun.';
+  });
+}
+function profilePage(initial) {
+  view.innerHTML = page(initial ? 'Profili tamamla' : 'Profil') +
+    '<section class="panel"><form id="profile-form">' +
+    '<div class="fields">' + field('Ad və soyad *','name','text','required maxlength="120" minlength="2" autocomplete="name" value="' + esc(profile?.full_name) + '"') +
+    field('Telefon *','phone','tel','required pattern="[+]994[0-9]{9}" placeholder="+994501234567" autocomplete="tel" value="' + esc(profile?.phone) + '"') +
+    select('Yaşayış rayonu *','district','<option value="">Rayon seç</option>' + districtOptions(profile?.district_id)) + '</div><button type="submit">Yadda saxla</button></form></section>' +
+    (initial ? '' : '<section class="panel"><h2>Şifrəni dəyiş</h2><form id="password">' + field('Yeni şifrə','password','password','required minlength="8" autocomplete="new-password"') + '<button>Şifrəni yenilə</button></form></section>') +
+    '<button class="danger" id="sign-out">Hesabdan çıx</button>';
+  if (profile && profile.role !== 'citizen') $('#profile-form select').disabled = true;
+  onForm('#profile-form', async values => {
+    await rpc('profile',{p_name:values.get('name'),p_phone:values.get('phone'),p_district:Number(values.get('district') || profile?.district_id)});
+    notify('Profil yadda saxlanıldı.');
+    if (initial) location.hash = 'home';
+    await init();
+  });
+  if (!initial) onForm('#password', async (values,form) => {
+    await data(db.auth.updateUser({password:values.get('password')}));
+    form.reset();
+    notify('Şifrə yeniləndi.');
+  });
+  $('#sign-out').onclick = async () => {
+    try { await data(db.auth.signOut()); reportDraft = null; await init(); } catch (error) { notify(error.message); }
+  };
+}
+async function getReports() {
+  const result = [];
+  for (let offset=0; ; offset+=500) {
+    const batch = await data(db.from('eq_reports').select('*').neq('status','draft').order('number',{ascending:false}).range(offset,offset+499));
+    result.push(...batch);
+    if (batch.length < 500) return result;
+  }
+}
+function tile(label, path, key) { return '<a class="panel tile" href="#' + path + '">' + icon(key) + label + '</a>'; }
+async function home(generation) {
+  const reports = await getReports();
+  if (generation !== routeGeneration) return;
+  if (profile.role !== 'citizen') {
+    view.innerHTML = page(profile.role === 'admin' ? 'ADSEA · Ümumi icmal' : esc(district(profile.district_id)?.name) + ' · İcmal',
+      '<p class="muted">' + roles[profile.role] + '</p>') + kpis(reports) +
+      '<div class="grid">' + tile('Müraciətlər','reports','list') + tile('Qəza xəritəsi','map','map') +
+      (manager() ? tile('İcra hesabatı','analytics','chart') : '') + '</div>' +
+      '<section class="panel"><h2>Son müraciətlər</h2>' + reportTable(reports.slice(0,7)) + '</section>';
+    return;
+  }
+  const d = district(profile.district_id);
+  const contact = (label, url) => url ? '<a class="button ghost" href="' + esc(url) + '">' + icon('phone') + label + '</a>' : '<span class="muted">' + label + ' üçün nömrə təyin edilməyib.</span>';
+  view.innerHTML = '<section class="hero"><div><p>' + esc(d?.name) + ' rayonu</p><h1>Qəza bildir</h1><p>Su qəzasını aidiyyəti rayon idarəsinə göndər.</p>' +
+    b('Yeni müraciət','new','water') + '</div><img src="./assets/img/e-qeza-logo-1x1.webp" alt=""></section>' +
+    '<div class="grid">' + tile('Müraciətlərim','reports','list') + tile('Qəza xəritəsi','map','map') + tile('Profilim','profile','user') + '</div>' +
+    '<section class="panel"><h2>Rayon idarəsi ilə əlaqə</h2><div class="actions">' +
+    contact('Zəng et',d?.phone && 'tel:' + d.phone) + contact('WhatsApp',d?.whatsapp && 'https://wa.me/' + d.whatsapp.slice(1)) + '</div></section>' +
+    '<section class="panel"><h2>Son müraciət</h2>' + reportTable(reports.slice(0,1)) + '</section>';
+}
+function reportTable(reports) {
+  if (!reports.length) return '<p class="muted">Müraciət yoxdur.</p>';
+  return '<div class="scroll"><table><thead><tr><th>№ / Müraciət</th><th>Rayon / Ünvan</th><th>Tarix</th><th>Status</th></tr></thead><tbody>' +
+    reports.map(r => '<tr><td><a href="#report/' + r.id + '"><strong>' + code(r) + '</strong></a><br>' + esc(r.kind) + '</td><td>' +
+    esc(district(r.incident_district_id)?.name) + '<br><small>' + esc(r.address) + '</small></td><td>' + date(r.created_at) + '</td><td>' +
+    badge(r.status) + (overdue(r) ? ' ' + badge('overdue') : '') + '</td></tr>').join('') + '</tbody></table></div>';
+}
+function reportsPage(reports) {
+  view.innerHTML = page(profile.role === 'citizen' ? 'Müraciətlərim' : 'Müraciətlər') +
+    '<section class="panel"><div class="fields">' + field('Axtar','query','search','id="query" placeholder="Nömrə, növ və ya küçə"') +
+    select('Status','status','<option value="all">Hamısı</option><option value="active">Aktiv</option><option value="closed">Tamamlanmış</option>' + options(Object.fromEntries(Object.entries(statuses).map(([k,v])=>[k,v[0]])))) +
+    select('Rayon','district','<option value="all">Bütün görünən rayonlar</option>' + districtOptions()) + '</div></section><section class="panel" id="report-results"></section>';
+  const filter = () => {
+    const q = $('#query').value.trim().toLocaleLowerCase('az');
+    const status = $('select[name=status]').value;
+    const d = $('select[name=district]').value;
+    $('#report-results').innerHTML = reportTable(reports.filter(r =>
+      (d === 'all' || Number(d) === r.incident_district_id) &&
+      (status === 'all' || (status === 'active' && !terminal(r)) || (status === 'closed' && terminal(r)) || status === r.status || (status === 'overdue' && overdue(r))) &&
+      [code(r),r.kind,r.address].join(' ').toLocaleLowerCase('az').includes(q)));
+  };
+  view.oninput = event => { if (event.target.closest('.fields') && $('#report-results')) filter(); };
+  filter();
+}
+function createMap(id, center, zoom) {
+  const element = $('#' + id);
+  if (!window.L || !element) {
+    if (element) element.textContent = 'Xəritə xidməti yüklənmədi.';
+    return null;
+  }
+  leaflet = L.map(element).setView(center,zoom);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(leaflet);
+  return leaflet;
+}
+function mapPage(reports) {
+  const active = reports.filter(r => !terminal(r));
+  const d = district(profile.district_id);
+  view.innerHTML = page('Qəza xəritəsi','<p class="muted">Aktiv müraciətlərin küçə və qəza nöqtələri</p>') +
+    '<section class="panel"><div id="map" class="map" aria-label="Aktiv qəza xəritəsi"></div></section><section class="panel">' + reportTable(active) + '</section>';
+  const map = createMap('map',[d?.lat ?? 40.375,d?.lng ?? 47.126],13);
+  if (!map) return;
+  const markers = active.map(r => L.marker([r.lat,r.lng]).addTo(map).bindPopup(
+    '<a href="#report/' + r.id + '">' + code(r) + '</a><br>' + esc(district(r.incident_district_id)?.name) + ' · ' + esc(r.address) + '<br>' + esc(statuses[r.status][0])));
+  if (markers.length > 1) map.fitBounds(L.featureGroup(markers).getBounds(),{padding:[20,20],maxZoom:16});
+  if (markers.length === 1) map.setView(markers[0].getLatLng(),16);
+}
+const allowed = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'};
+async function uploadFiles(id, stage, files) {
+  const paths = [];
+  try {
+    for (const file of files) {
+      const key = [id,stage,session.user.id,crypto.randomUUID() + '.' + allowed[file.type]].join('/');
+      await data(db.storage.from('eq-media').upload(key,file,{contentType:file.type}));
+      paths.push(key);
+    }
+  } catch (error) {
+    if (paths.length) await db.storage.from('eq-media').remove(paths);
+    throw error;
+  }
+  return paths;
+}
+function validateFiles(input, imagesOnly) {
+  const files = [...input.files];
+  if (files.length > 3 || files.some(f => !allowed[f.type] || f.size > 20971520 || f.size === 0) ||
+      (files.some(f => !f.type.startsWith('image/')) && (imagesOnly || files.length !== 1)))
+    throw Error(imagesOnly ? 'Hər biri 20 MB-dək maksimum 3 şəkil seçin.' : 'Hər fayl 20 MB-dək olmalıdır. Maksimum 3 şəkil və ya 1 video seçin.');
+  return files;
+}
+function newReport() {
+  const d = district(profile.district_id);
+  view.innerHTML = page('Qəza bildir') + '<section class="panel"><form id="new-report"><div class="fields">' +
+    select('Sahə *','category',options(categories)) + select('Qəza növü *','kind','') +
+    select('Qəza rayonu *','district',districtOptions(d?.id)) + field('Ünvan və küçə *','address','text','required minlength="3" maxlength="200"') + '</div>' +
+    '<label>Açıqlama *<textarea name="description" required maxlength="100"></textarea><small id="characters">0 / 100</small></label>' +
+    field('3 şəkil və ya 1 video. Hər fayl maksimum 20 MB.','files','file','multiple accept="' + Object.keys(allowed).join(',') + '"') +
+    '<div><div class="actions"><button type="button" class="ghost" id="locate">' + icon('map') + 'Cari konumu götür</button><span class="muted">Xəritəyə toxunaraq nöqtəni seçə bilərsiniz.</span></div><div id="map" class="map"></div></div>' +
+    '<div class="fields">' + field('Enlik *','lat','number','required min="-90" max="90" step="any"') + field('Uzunluq *','lng','number','required min="-180" max="180" step="any"') + '</div><button>Göndər</button></form></section>';
+  const map = createMap('map',[d?.lat ?? 40.375,d?.lng ?? 47.126],13);
+  let mark;
+  const pin = (lat,lng,center) => {
+    if (!$('#new-report')) return;
+    $('[name=lat]').value = Number(lat).toFixed(6);
+    $('[name=lng]').value = Number(lng).toFixed(6);
+    if (!map) return;
+    if (mark) mark.setLatLng([lat,lng]); else mark = L.marker([lat,lng]).addTo(map);
+    if (center) map.setView([lat,lng],16);
+  };
+  if (map) map.on('click', e => pin(e.latlng.lat,e.latlng.lng,false));
+  $('select[name=district]').onchange = event => {
+    const selected = district(Number(event.target.value));
+    $('[name=lat]').value = ''; $('[name=lng]').value = '';
+    if (mark) { mark.remove(); mark = null; }
+    if (map && selected) map.setView([selected.lat,selected.lng],13);
+  };
+  $('#locate').onclick = () => {
+    const generation = routeGeneration;
+    if (!navigator.geolocation) return notify('Bu cihazda GPS əlçatan deyil.');
+    navigator.geolocation.getCurrentPosition(pos => {
+      if (generation === routeGeneration) pin(pos.coords.latitude,pos.coords.longitude,true);
+    }, () => notify('Konum alınmadı. Xəritədə nöqtəni seçin.'),{enableHighAccuracy:true,timeout:12000});
+  };
+  const updateKinds = () => {
+    const values = kinds[$('[name=category]').value];
+    $('[name=kind]').innerHTML = values.map(kind => '<option>' + esc(kind) + '</option>').join('');
+  };
+  $('[name=category]').onchange = updateKinds;
+  updateKinds();
+  $('[name=description]').oninput = event => { $('#characters').textContent = event.target.value.length + ' / 100'; };
+  onForm('#new-report',async (values,form) => {
+    const files = validateFiles(form.elements.files,false);
+    const args = {p_category:values.get('category'),p_kind:values.get('kind'),p_district:Number(values.get('district')),
+      p_address:values.get('address'),p_description:values.get('description'),p_lat:Number(values.get('lat')),p_lng:Number(values.get('lng'))};
+    const signature = JSON.stringify(args);
+    if (reportDraft?.signature !== signature) reportDraft = {signature,id:await rpc('draft',args)};
+    const id = reportDraft.id;
+    if (reportDraft.paths?.length) {
+      await db.storage.from('eq-media').remove(reportDraft.paths);
+    }
+    reportDraft.paths = await uploadFiles(id,'initial',files);
+    try { await rpc('action',{p_id:id,p_action:'submit',p_media:reportDraft.paths}); }
+    catch (error) {
+      const confirmed = await data(db.from('eq_reports').select('status').eq('id',id).maybeSingle());
+      if (!confirmed || confirmed.status === 'draft') throw error;
+    }
+    reportDraft = null;
+    notify('Müraciət rayon idarəsinə göndərildi.');
+    go('report/' + id);
+  });
+}
+async function reportDetail(id,generation) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) throw Error('Müraciət nömrəsi etibarsızdır.');
+  const r = await data(db.from('eq_reports').select('*').eq('id',id).neq('status','draft').maybeSingle());
+  if (!r) throw Error('Müraciət tapılmadı və ya giriş icazəniz yoxdur.');
+  const executor = (['engineer','deputy'].includes(profile.role) && r.assignee_id === profile.id) || (profile.role === 'crew' && r.crew_id === profile.id);
+  const active = !terminal(r);
+  const canAssign = manager() && active;
+  const canCrew = executor && profile.role !== 'crew' && ['assigned','accepted','progress'].includes(r.status);
+  const [candidates,groups,events] = await Promise.all([
+    canAssign || canCrew ? rpc('candidates') : [],
+    canAssign ? data(db.from('eq_groups').select().eq('district_id',r.district_id).order('name')) : [],
+    data(db.from('eq_events').select().eq('report_id',id).order('id',{ascending:false}))
+  ]);
+  if (generation !== routeGeneration) return;
+  const action = (name,label,style='ghost') => '<button class="' + style + '" data-action="' + name + '">' + label + '</button>';
+  const people = candidates.filter(p => p.district_id === r.district_id && ['engineer','deputy','crew'].includes(p.role));
+  const peopleOptions = (items,selected) => '<option value="">Seçin</option>' + options(Object.fromEntries(items.map(p=>[p.id,p.full_name + ' · ' + roles[p.role]])),selected);
+  view.innerHTML = page(code(r) + ' · ' + esc(r.kind),badge(r.status) + (overdue(r) ? ' ' + badge('overdue') : '')) +
+    '<section class="panel"><p><strong>' + esc(district(r.incident_district_id)?.name) + ' · ' + esc(r.address) + '</strong></p><p>' + esc(r.description) + '</p>' + (r.district_id !== r.incident_district_id ? '<p>Aidiyyəti idarə · ' + esc(district(r.district_id)?.name) + '</p>' : '') + '<p class="muted">' +
+    categories[r.category] + ' · ' + date(r.created_at) + (r.deadline ? ' · Son müddət ' + date(r.deadline) : '') + (r.priority ? ' · ' + ({normal:'Normal',high:'Yüksək',urgent:'Təcili'}[r.priority]) : '') + '</p>' +
+    (profile.role !== 'citizen' ? '<p>Müraciət edən ' + esc(r.reporter_name) + ' · <a href="tel:' + esc(r.reporter_phone) + '">' + esc(r.reporter_phone) + '</a></p>' : '') +
+    (r.note ? '<p><strong>İcra qeydi / səbəb</strong><br>' + esc(r.note) + '</p>' : '') +
+    '<div id="attachments"></div><div id="map" class="map"></div><small>' + r.lat.toFixed(6) + ', ' + r.lng.toFixed(6) + '</small></section>' +
+    (canAssign ? '<section class="panel"><h2>Məsul şəxsə yönləndir</h2><form id="assign"><div class="fields">' +
+      select('Məsul qrup','group','<option value="">Seçin</option>' + options(Object.fromEntries(groups.map(g=>[g.id,g.name])),r.group_id)) +
+      select('İcraçı','target',peopleOptions(people,r.assignee_id)) + select('Prioritet','priority',options({normal:'Normal',high:'Yüksək',urgent:'Təcili'},r.priority)) +
+      field('İcra müddəti','deadline','datetime-local','required') + '</div><button>Yönləndir</button></form></section>' : '') +
+    (canCrew ? '<section class="panel"><h2>Briqada təyin et</h2><form id="crew">' +
+      select('Briqada','target',peopleOptions(people.filter(p=>p.role==='crew'),r.crew_id)) + '<button>Təyin et</button></form></section>' : '') +
+    (profile.role === 'admin' && active ? '<section class="panel"><h2>Başqa rayona yönləndir</h2><form id="route">' +
+      select('Aidiyyəti rayon','district',districtOptions(r.district_id)) + '<button>Rayonu dəyiş</button></form></section>' : '') +
+    '<section class="panel"><h2>İcra və tarixçə</h2><div class="actions">' +
+    (manager() && r.status === 'new' ? action('pending','Gözləməyə al') : '') +
+    (executor && r.status === 'assigned' ? action('accept','Qəbul et','') : '') +
+    (executor && r.status === 'accepted' ? action('start','İşə başla','') : '') +
+    (manager() && ['completed','rejected'].includes(r.status) ? action('archive','Arxivləşdir') : '') + '</div>' +
+    (executor && r.status === 'progress' ? '<form id="complete"><label>Görülən işlər<textarea name="note" required maxlength="2000"></textarea></label>' +
+      field('İcra fotoları','files','file','multiple accept="image/jpeg,image/png,image/webp"') + '<button>İcranı yekunlaşdır</button></form>' : '') +
+    ((manager() || executor) && active ? '<details><summary>Rədd et</summary><form id="reject"><label>Rədd səbəbi<textarea name="note" required maxlength="2000"></textarea></label><button class="danger">Rədd et</button></form></details>' : '') +
+    '<p class="muted"></p>' + events.map(e => '<p>' + badge(e.status) + ' <small>' + date(e.created_at) + '</small></p>').join('') + '</section>';
+  const map = createMap('map',[r.lat,r.lng],16);
+  if (map) L.marker([r.lat,r.lng]).addTo(map).bindPopup(esc(r.address));
+  const act = async (name,args={}) => {
+    await rpc('action',{p_id:id,p_action:name,...args});
+    notify('Dəyişiklik yadda saxlanıldı.');
+    if (generation === routeGeneration) {
+      if (name === 'route') go('reports'); else await render();
+    }
+  };
+  view.querySelectorAll('[data-action]').forEach(button => button.onclick = async () => {
+    button.disabled = true;
+    try { await act(button.dataset.action); } catch (error) { notify(error.message); }
+    finally { button.disabled = false; }
+  });
+  if (canAssign) onForm('#assign',value => act('assign',{
+    p_target:value.get('target'),p_group:Number(value.get('group')),p_priority:value.get('priority'),p_deadline:new Date(value.get('deadline') + ':00+04:00').toISOString()
+  }));
+  if (canAssign) $('#assign input[type=datetime-local]').insertAdjacentHTML('afterend','<small>Bakı vaxtı (UTC+4)</small>');
+  if (canCrew) onForm('#crew',value => act('crew',{p_target:value.get('target')}));
+  if ($('#route')) onForm('#route',value => {
+    const selected = Number(value.get('district'));
+    if (selected === r.district_id) throw Error('Başqa rayon seçin.');
+    return act('route',{p_district:selected});
+  });
+  if ($('#reject')) onForm('#reject',value => act('reject',{p_note:value.get('note')}));
+  if ($('#complete')) onForm('#complete',async (value,form) => {
+    const files = validateFiles(form.elements.files,true);
+    const media = await uploadFiles(id,'result',files);
+    try { await act('complete',{p_note:value.get('note'),p_media:media}); }
+    catch (error) {
+      if (media.length) await db.storage.from('eq-media').remove(media);
+      throw error;
+    }
+  });
+  const items = [...r.media,...r.result_media];
+  const signed = await Promise.all(items.map(async path => {
+    try { return {path,url:(await data(db.storage.from('eq-media').createSignedUrl(path,300))).signedUrl}; }
+    catch { return {path}; }
+  }));
+  if (generation !== routeGeneration) return;
+  const mediaBlock = (heading,list) => list.length ? '<h3>' + heading + '</h3><div class="media">' + list.map(({path,url}) =>
+    !url ? '<span class="muted">Media açıla bilmədi.</span>' :
+    /\.(mp4|webm|mov)$/.test(path) ? '<video controls playsinline preload="metadata" src="' + esc(url) + '"></video>' :
+    '<a href="' + esc(url) + '" target="_blank" rel="noopener"><img src="' + esc(url) + '" alt="Müraciətə əlavə edilən foto" loading="lazy"></a>'
+  ).join('') + '</div>' : '';
+  $('#attachments').innerHTML = mediaBlock('Müraciətin mediası',signed.slice(0,r.media.length)) +
+    mediaBlock('İcra fotoları',signed.slice(r.media.length));
+}
+function kpis(reports) {
+  return '<div class="grid">' + [
+    ['Cəmi müraciət',reports.length],['Aktiv',reports.filter(r=>!terminal(r)).length],
+    ['İcra edilib',reports.filter(r=>outcome(r)==='completed').length],['Gecikib',reports.filter(overdue).length],
+    ['Rədd edilib',reports.filter(r=>outcome(r)==='rejected').length]
+  ].map(([label,count])=>'<section class="panel"><small>' + label + '</small><strong class="kpi">' + count + '</strong></section>').join('') + '</div>';
+}
+const outcome = r => r.status === 'archived' ? r.archived_outcome : r.status;
+const bakuFormat = new Intl.DateTimeFormat('az-AZ',{year:'numeric',month:'2-digit',day:'2-digit',timeZone:'Asia/Baku'});
+const bakuDay = value => {
+  const parts = Object.fromEntries(bakuFormat.formatToParts(new Date(value)).map(({type,value})=>[type,value]));
+  return [parts.year,parts.month,parts.day].join('-');
+};
+async function analytics(reports) {
+  const generation = routeGeneration;
+  const people = await rpc('candidates');
+  if (generation !== routeGeneration) return;
+  const today = bakuDay(Date.now());
+  view.innerHTML = page('İcra hesabatı') +
+    '<section class="panel"><div class="fields">' + field('Başlanğıc tarixi','from','date','value="' + today.slice(0,7) + '-01"') + field('Son tarix','to','date','value="' + today + '"') +
+    select('Rayon','district','<option value="all">Bütün görünən rayonlar</option>' + districtOptions()) +
+    select('Tarix üzrə','basis',options({created:'Müraciət tarixi',assigned:'Təyinat tarixi'})) + '</div><p></p><button id="csv">CSV ixrac et</button></section><div id="stats"></div>';
+  let csvRows = [];
+  const filter = () => {
+    const from = $('[name=from]').value;
+    const to = $('[name=to]').value;
+    const districtFilter = $('[name=district]').value;
+    const basis = $('[name=basis]').value;
+    const current = reports.filter(r => {
+      const timestamp = basis === 'assigned' ? r.assigned_at : r.created_at;
+      if (!timestamp) return false;
+      const day = bakuDay(timestamp);
+      return (!from || day>=from) && (!to || day<=to) && (districtFilter==='all' || Number(districtFilter)===r.district_id);
+    });
+    const heading = ['Rayon','İcraçı','Təyin edilib','İcra edilib','Rədd edilib','Gözləyir','İcradadır','İcra faizi'];
+    const sections = Object.entries(categories).map(([key,label]) => {
+      const byCategory = current.filter(r=>r.category===key);
+      const rows = people.filter(p=>['engineer','deputy','crew'].includes(p.role) && (districtFilter==='all' || p.district_id===Number(districtFilter))).map(p => {
+        const items = byCategory.filter(r=>(r.crew_id || r.assignee_id)===p.id);
+        const summary = ['completed','rejected'].map(s=>items.filter(r=>outcome(r)===s).length);
+        const waiting = items.filter(r=>['new','pending','assigned','accepted'].includes(r.status)).length;
+        const progress = items.filter(r=>r.status==='progress').length;
+        const percent = items.length ? Math.round(summary[0] / items.length * 100) : 0;
+        return [district(p.district_id)?.name,p.full_name,items.length,...summary,waiting,progress,percent+'%'];
+      });
+      return {label,rows,reports:byCategory};
+    });
+    csvRows = [['Sahə',...heading],...sections.flatMap(section=>section.rows.map(row=>[section.label,...row]))];
+    $('#stats').innerHTML = kpis(current) + sections.map(s => '<section class="panel"><h2>' + s.label + ' · ' + s.reports.length + '</h2><div class="scroll"><table><thead><tr>' +
+      heading.map(name=>'<th>'+name+'</th>').join('') + '</tr></thead><tbody>' + s.rows.map(row=>'<tr>' + row.map((value,index)=>index===7
+      ? '<td><strong>'+esc(value)+'</strong><div class="bar" aria-hidden="true"><i style="width:'+esc(value)+'"></i></div></td>'
+      : '<td>'+esc(value)+'</td>').join('') + '</tr>').join('') + '</tbody></table></div></section>').join('');
+  };
+  view.oninput = () => { if ($('#stats')) filter(); };
+  $('#csv').onclick = () => {
+    const csv = '\uFEFF' + csvRows.map(row=>row.map(value=>{
+      const s = String(value ?? '');
+      return '"' + (/^[=+@\-\s]/.test(s) ? "'" : '') + s.replaceAll('"','""') + '"';
+    }).join(',')).join('\r\n');
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    const link=document.createElement('a'); link.href=url; link.download='e-qeza-icmal.csv'; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
+  filter();
+}
+async function notificationData() {
+  const events=await data(db.from('eq_events').select('id,report_id,status,created_at,eq_reports(number,kind)').order('id',{ascending:false}).limit(100));
+  const ids=events.map(e=>e.id);
+  const reads=ids.length ? await data(db.from('eq_reads').select('event_id').eq('user_id',profile.id).in('event_id',ids)) : [];
+  const seen=new Set(reads.map(r=>r.event_id));
+  return events.map(e=>({...e,seen:seen.has(e.id)}));
+}
+function unreadBadge(events) {
+  const el=$('#unread');
+  if (!el) return;
+  const count=events.filter(e=>!e.seen).length;
+  el.hidden=!count;
+  el.textContent=count;
+}
+async function updateUnread(generation) {
+  const events=await notificationData();
+  if (generation===routeGeneration) unreadBadge(events);
+}
+async function notifications(generation) {
+  const events=await notificationData();
+  if (generation!==routeGeneration) return;
+  unreadBadge(events);
+  view.innerHTML=page('Bildirişlər') + '<section class="panel">' +
+    (events.some(e=>!e.seen) ? '<button id="mark-all">Hamısını oxundu et</button><p></p>' : '') +
+    (events.length ? events.map(e=>'<p>' + (e.seen?'':'<strong>• </strong>') + '<a href="#report/'+e.report_id+'">' +
+      code(e.eq_reports) + ' · ' + esc(e.eq_reports.kind) + '</a> ' + badge(e.status) + ' <small>' + date(e.created_at) + '</small></p>').join('') : '<p class="muted">Bildiriş yoxdur.</p>') +
+    '</section>';
+  if ($('#mark-all')) $('#mark-all').onclick=async () => {
+    try {
+      await data(db.from('eq_reads').upsert(events.filter(e=>!e.seen).map(e=>({user_id:profile.id,event_id:e.id})),
+        {onConflict:'user_id,event_id',ignoreDuplicates:true}));
+      if (generation===routeGeneration) await render();
+    } catch (error) { notify(error.message); }
+  };
+}
+async function admin(generation) {
+  const [people,groups]=await Promise.all([rpc('candidates'),data(db.from('eq_groups').select().order('name'))]);
+  if (generation!==routeGeneration) return;
+  const phoneAttrs='pattern="[+][1-9][0-9]{7,14}" placeholder="+994501234567"';
+  view.innerHTML=page('Mərkəzi idarəetmə') +
+    '<section class="panel"><h2>Rayon idarələri</h2><div class="scroll"><table><thead><tr><th>Rayon</th><th>Telefon</th><th>WhatsApp</th><th>Məsul qruplar</th></tr></thead><tbody>' +
+    districts.map(d=>'<tr><td><button class="ghost" type="button" data-district="'+d.id+'">'+esc(d.name)+'</button></td><td>'+esc(d.phone || '—')+'</td><td>'+esc(d.whatsapp || '—')+'</td><td>'+groups.filter(g=>g.district_id===d.id).length+'</td></tr>').join('') +
+    '</tbody></table></div><h3 id="district-title">Yeni rayon</h3><form id="district"><input type="hidden" name="id"><div class="fields">' +
+    field('Rayon adı','name','text','required maxlength="100"') + field('Telefon','phone','tel',phoneAttrs) + field('WhatsApp','whatsapp','tel',phoneAttrs) +
+    field('Xəritə mərkəzi · enlik','lat','number','required min="-90" max="90" step="any"') + field('Xəritə mərkəzi · uzunluq','lng','number','required min="-180" max="180" step="any"') +
+    '</div><div class="actions"><button>Yadda saxla</button><button type="reset" class="ghost">Yeni rayon</button></div></form></section>' +
+    '<section class="panel"><h2>Məsul qruplar</h2><form id="group"><div class="fields">' +
+    select('Rayon','district',districtOptions()) + select('Qrup','group','') + field('Qrup adı','name','text','required maxlength="100"') +
+    '</div><button>Yadda saxla</button></form></section>' +
+    '<section class="panel"><h2>İstifadəçilər və rollar</h2><p class="muted">İstifadəçi hesab yaradıb profilini tamamladıqdan sonra onu seçərək rol təyin edin.</p><form id="roles"><div class="fields">' +
+    select('İstifadəçi','user','<option value="">Seçin</option>' + options(Object.fromEntries(people.filter(p=>p.role!=='admin').map(p=>[p.id,p.full_name+' · '+district(p.district_id)?.name+' · '+roles[p.role]])))) +
+    select('Rol','role',options(Object.fromEntries(Object.entries(roles).filter(([key])=>key!=='admin')))) +
+    select('Rayon','district',districtOptions()) + '</div><button>Rolu təsdiqlə</button></form></section>';
+  view.querySelectorAll('[data-district]').forEach(btn=>btn.onclick=()=>{
+    const d=district(Number(btn.dataset.district));
+    const form=$('#district');
+    for (const name of ['id','name','phone','whatsapp','lat','lng']) form.elements[name].value=d[name] ?? '';
+    $('#district-title').textContent=d.name+' · redaktə';
+    form.elements.name.focus();
+  });
+  $('#district').onreset=()=>{ $('#district-title').textContent='Yeni rayon'; };
+  onForm('#district',async value=>{
+    const record={name:value.get('name').trim(),phone:value.get('phone') || null,whatsapp:value.get('whatsapp') || null,
+      lat:Number(value.get('lat')),lng:Number(value.get('lng'))};
+    const id=value.get('id');
+    const table=db.from('eq_districts');
+    await data(id ? table.update(record).eq('id',Number(id)) : table.insert(record));
+    notify('Rayon məlumatları saxlanıldı.');
+    await init();
+  });
+  const form=$('#group');
+  const groupOptions=()=>{
+    form.elements.group.innerHTML='<option value="new">Yeni qrup</option>' +
+      options(Object.fromEntries(groups.filter(g=>g.district_id===Number(form.elements.district.value)).map(g=>[g.id,g.name])));
+    form.elements.name.value='';
+  };
+  form.elements.district.onchange=groupOptions;
+  form.elements.group.onchange=()=>{ form.elements.name.value=groups.find(g=>g.id===Number(form.elements.group.value))?.name || ''; };
+  groupOptions();
+  onForm('#group',async value=>{
+    const id=value.get('group');
+    const table=db.from('eq_groups');
+    const name=value.get('name').trim();
+    await data(id==='new' ? table.insert({district_id:Number(value.get('district')),name}) : table.update({name}).eq('id',Number(id)));
+    notify('Qrup yadda saxlanıldı.');
+    await render();
+  });
+  $('#roles select[name=user]').onchange=event=>{
+    const p=people.find(person=>person.id===event.target.value);
+    if (!p) return;
+    $('#roles select[name=role]').value=p.role;
+    $('#roles select[name=district]').value=p.district_id;
+  };
+  onForm('#roles',async value=>{
+    await rpc('set_role',{p_user:value.get('user'),p_role:value.get('role'),p_district:Number(value.get('district'))});
+    notify('Rol yeniləndi.');
+    await render();
+  });
+}
+addEventListener('hashchange', () => render().catch(errorView));
+addEventListener('focus', () => {
+  if (profile && location.hash !== '#new') updateUnread(routeGeneration).catch(()=>{});
+});
+init().catch(errorView);
