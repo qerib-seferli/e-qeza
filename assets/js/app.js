@@ -61,7 +61,7 @@ const field = (label, name, type, attrs = '') => '<label>' + label + '<input nam
 const passwordField = (title, autocomplete) => '<div class="password-wrap"><label>' + title +
   '<input name="password" type="password" required autocomplete="' + autocomplete + '"' +
   (autocomplete==='new-password'?' minlength="8"':'') + '></label>' +
-  '<button type="button" class="ghost password-toggle" aria-label="Şifrəni göstər" aria-pressed="false">' + icon('eye') + '</button></div>';
+  '<button type="button" class="password-toggle" aria-label="Şifrəni göstər" aria-pressed="false">' + icon('eye') + '</button></div>';
 view.addEventListener('click',event=>{
   const toggle=event.target.closest('.password-toggle');
   if (!toggle) return;
@@ -119,7 +119,7 @@ const go = route => location.hash.slice(1) === route ? render() : (location.hash
 function navLinks(route) {
   const list = profile.role === 'citizen'
     ? [['home','Ana səhifə','home'],['reports','Müraciətlər','list'],['notifications','Bildirişlər','bell'],['profile','Profil','user']]
-    : [['home',profile.role==='dispatcher'?'Qəbul paneli':manager()?'İcmal':'İş paneli','home'],['reports',manager()?'Müraciətlər':'Tapşırıqlar','list'],['map','Xəritə','map'], ...(manager() ? [['analytics','Hesabat','chart']] : []), ...(profile.role === 'admin' ? [['admin','İdarəetmə','admin']] : []), ...(profile.role==='director' ? [['staff','Əməkdaşlar','user']] : []),['notifications','Bildirişlər','bell'],['profile','Profil','user']];
+    : [['home',profile.role==='dispatcher'?'Qəbul paneli':manager()?'İcmal':'İş paneli','home'],['reports',manager()?'Müraciətlər':'Tapşırıqlar','list'],['map','Xəritə','map'], ...(manager() ? [['analytics','Hesabat','chart']] : []), ...(profile.role === 'admin' ? [['admin','İdarəetmə','admin']] : []), ...(profile.role==='director' ? [['staff','Əməkdaşlar','user']] : []), ...(['director','dispatcher'].includes(profile.role) ? [['groups','Məsul qruplar','list']] : []),['notifications','Bildirişlər','bell'],['profile','Profil','user']];
   nav.innerHTML = list.map(([path,label,key]) => '<a href="#' + path + '"' + (route === path ? ' aria-current="page"' : '') + '>' + icon(key) + '<span>' + label + '</span>' + (path === 'notifications' ? '<span class="count" id="unread" hidden></span>' : '') + '</a>').join('');
 }
 async function init() {
@@ -146,10 +146,19 @@ async function init() {
   }
   await render();
 }
+const previewUrls = new Set();
+let renderedRoute;
+history.scrollRestoration = 'manual';
 async function render() {
   const generation = ++routeGeneration;
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls.clear();
   if (leaflet) { leaflet.remove(); leaflet = null; }
   const route = location.hash.slice(1) || 'home';
+  if (renderedRoute !== route) {
+    renderedRoute=route;
+    window.scrollTo(0,0);
+  }
   $('#identity').innerHTML = profile ? '<span>'+esc(profile.role==='admin' ? roles.admin :
     (district(profile.district_id)?.name || '')+' · '+roles[profile.role])+'</span><strong>'+esc(profile.full_name)+'</strong>' : '';
   nav.hidden = !profile || recovering;
@@ -180,6 +189,12 @@ async function render() {
     if (route.startsWith('report/')) return await reportDetail(route.slice(7), generation);
     if (route === 'notifications') return await notifications(generation);
     if (route === 'admin' && profile.role === 'admin') return await admin(generation);
+    if (route === 'groups' && ['director','dispatcher'].includes(profile.role)) {
+      const groups=await data(db.from('eq_groups').select('id,name').eq('district_id',profile.district_id).order('name'));
+      if (generation===routeGeneration) view.innerHTML=page('Məsul qruplar') +
+        '<section class="panel"><h2>'+esc(district(profile.district_id)?.name)+'</h2>'+groupList(groups)+'</section>';
+      return;
+    }
     if (route === 'staff' && profile.role === 'director') {
       const staff=await rpc('staff_tree');
       if(generation===routeGeneration) view.innerHTML=page('İdarənin əməkdaşları')+staffTree(staff,[district(profile.district_id)]);
@@ -220,10 +235,10 @@ function auth() {
   const signup=authMode==='signup';
   const recovery=authMode==='recover';
   const email=field('E-poçt','email','email','required autocomplete="email" autocapitalize="none"');
-  view.innerHTML='<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>ADSEA e-Qəza</h1>'+
+  view.innerHTML='<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>e-Qəza</h1>'+
     '<div class="switch"><button id="login" class="'+(signup || recovery?'ghost':'')+'">Daxil ol</button><button id="signup" class="'+
     (signup?'':'ghost')+'">Qeydiyyat</button></div><form id="auth">'+
-    (signup ? '<div class="fields">'+field('Ad','first_name','text','required maxlength="59" autocomplete="given-name"')+
+    (signup ? '<div class="coordinate-fields">'+field('Ad','first_name','text','required maxlength="59" autocomplete="given-name"')+
     field('Soyad','last_name','text','required maxlength="60" autocomplete="family-name"')+'</div>'+
     field('Telefon','phone','tel','required autocomplete="tel" placeholder="+994501234567"')+
     select('Yaşayış rayonu','district','<option value="">Rayon və ya şəhər seç</option>'+districtOptions()) : '')+
@@ -390,22 +405,45 @@ function bindMedia(form,imagesOnly=false) {
   const picker=form.querySelector('.media-picker');
   const progress=picker.querySelector('.media-progress');
   const list=picker.querySelector('.media-selection');
+  const isVideo=file=>file.type.startsWith('video/') || /\.(mov|mp4|webm)$/i.test(file.name);
+  let urls=[];
   const update=()=>{
+    for (const url of urls) {
+      URL.revokeObjectURL(url);
+      previewUrls.delete(url);
+    }
+    urls=[];
     list.replaceChildren(...files.map((file,index)=>{
+      const card=document.createElement('figure');
+      card.className='media-preview';
+      const url=URL.createObjectURL(file);
+      urls.push(url);
+      previewUrls.add(url);
+      const video=isVideo(file);
+      const preview=document.createElement(video?'video':'img');
+      if (video) {
+        preview.controls=true;
+        preview.playsInline=true;
+        preview.preload='metadata';
+      } else preview.alt=file.name;
+      preview.src=url;
+      const caption=document.createElement('figcaption');
+      caption.textContent=file.name;
+      caption.title=file.name;
       const button=document.createElement('button');
       button.type='button';
-      button.className='ghost media-item';
-      button.textContent=file.name+' ×';
+      button.className='media-remove';
+      button.textContent='×';
       button.setAttribute('aria-label',file.name+' faylını sil');
       button.onclick=()=>{files.splice(index,1); prepared=null; update();};
-      return button;
+      card.append(preview,caption,button);
+      return card;
     }));
   };
   for (const input of picker.querySelectorAll('input[type=file]')) input.onchange=()=>{
     const incoming=[...input.files];
     input.value='';
     if (!incoming.length) return;
-    const isVideo=file=>file.type.startsWith('video/') || /\.(mov|mp4|webm)$/i.test(file.name);
     const next=input.name==='gallery' ? incoming : incoming.some(isVideo) || files.some(isVideo) ? incoming : [...files,...incoming];
     if (next.length>3 || (next.some(isVideo) && (imagesOnly || next.length!==1))) {
       notify('Maksimum 3 şəkil və ya 1 video seçin.');
@@ -635,10 +673,10 @@ async function analytics(reports) {
   };
   view.oninput = () => { if ($('#stats')) filter(); };
   $('#csv').onclick = () => {
-    const csv = '\uFEFF' + csvRows.map(row=>row.map(value=>{
+    const csv = '\uFEFFsep=;\r\n' + csvRows.map(row=>row.map(value=>{
       const s = String(value ?? '');
       return '"' + (/^[=+@\-\s]/.test(s) ? "'" : '') + s.replaceAll('"','""') + '"';
-    }).join(',')).join('\r\n');
+    }).join(';')).join('\r\n');
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
     const link=document.createElement('a'); link.href=url; link.download='e-qeza-icmal.csv'; link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
@@ -692,40 +730,105 @@ function staffTree(people, areas) {
         : '<p class="muted">Əməkdaş təyin edilməyib.</p>')+'</section>';
   }).join('')+'</div>';
 }
+function groupList(groups) {
+  return groups.length ? '<ul class="group-list">'+groups.map(g=>'<li>'+esc(g.name)+'</li>').join('')+'</ul>' :
+    '<p class="muted">Məsul qrup yoxdur.</p>';
+}
+async function adminUsers() {
+  const users=[];
+  for (let start=0; ; start+=500) {
+    const batch=await data(db.rpc('eq_admin_users').range(start,start+499));
+    users.push(...batch);
+    if (batch.length<500) return users;
+  }
+}
 async function admin(generation) {
-  const [people,groups]=await Promise.all([rpc('staff_tree'),data(db.from('eq_groups').select().order('name'))]);
+  const [people,groups]=await Promise.all([adminUsers(),data(db.from('eq_groups').select().order('name'))]);
   if (generation!==routeGeneration) return;
   const phoneAttrs='pattern="[+][1-9][0-9]{7,14}" placeholder="+994501234567"';
   view.innerHTML=page('Mərkəzi idarəetmə') +
-    '<section class="panel"><h2>Rayon idarələri</h2><div class="scroll"><table><thead><tr><th>Rayon</th><th>İdarə</th><th>Telefon</th><th>WhatsApp</th><th>Məsul qruplar</th></tr></thead><tbody>' +
-    districts.map(d=>'<tr><td><button class="ghost" type="button" data-district="'+d.id+'">'+esc(d.name)+'</button></td><td>'+esc(d.office_name || district(d.service_district_id)?.office_name || district(d.service_district_id)?.name || '—')+'</td><td>'+esc(d.phone || '—')+'</td><td>'+esc(d.whatsapp || '—')+'</td><td>'+groups.filter(g=>g.district_id===d.id).length+'</td></tr>').join('') +
-    '</tbody></table></div><h3 id="district-title">Yeni rayon</h3><form id="district"><input type="hidden" name="id"><div class="fields">' +
+    '<section class="panel"><div class="district-head"><h2>Rayon idarələri</h2><button type="button" id="new-district">Yeni rayon əlavə et</button></div>' +
+    '<form id="district" hidden><h3 id="district-title">Yeni rayon</h3><input type="hidden" name="id"><div class="fields">' +
     field('Rayon adı','name','text','required maxlength="100"') + field('İdarənin adı','office_name','text','maxlength="160"') +
     select('Xidmət göstərən digər idarə','service_area','<option value="">Öz idarəsi</option>'+districtOptions()) + field('Telefon','phone','tel',phoneAttrs) + field('WhatsApp','whatsapp','tel',phoneAttrs) +
+    field('İdarənin ünvanı','office_address','text','maxlength="250" placeholder="Küçə və bina nömrəsi"') + '</div>' +
+    '<div><button type="button" id="office-map-toggle" class="ghost" aria-expanded="false" aria-controls="office-map">'+icon('map')+' Xəritədə yer seç</button><div id="office-map" class="map" hidden></div></div>' +
+    '<div class="district-coordinates"><div class="coordinate-fields">' +
     field('Xəritə mərkəzi · enlik','lat','number','required min="-90" max="90" step="any"') + field('Xəritə mərkəzi · uzunluq','lng','number','required min="-180" max="180" step="any"') +
-    '</div><div class="actions"><button>Yadda saxla</button><button type="reset" class="ghost">Yeni rayon</button></div></form></section>' +
+    '</div><div class="actions"><button>Yadda saxla</button><button type="reset" class="ghost">Yeni rayon</button></div></div></form>' +
+    '<details class="district-list"><summary>Rayon siyahısı · '+districts.length+'</summary><div class="scroll"><table><thead><tr><th>Rayon</th><th>İdarə</th><th>Ünvan</th><th>Telefon</th><th>WhatsApp</th><th>Məsul qruplar</th></tr></thead><tbody>' +
+    districts.map(d=>'<tr><td><button class="ghost" type="button" data-district="'+d.id+'">'+esc(d.name)+'</button></td><td>'+esc(d.office_name || district(d.service_district_id)?.office_name || district(d.service_district_id)?.name || '—')+'</td><td>'+esc(d.office_address || '—')+'</td><td>'+esc(d.phone || '—')+'</td><td>'+esc(d.whatsapp || '—')+'</td><td>'+groups.filter(g=>g.district_id===d.id).length+'</td></tr>').join('') +
+    '</tbody></table></div></details></section>' +
     '<section class="panel"><h2>Məsul qruplar</h2><form id="group"><div class="fields">' +
-    select('Rayon','district',districtOptions()) + select('Qrup','group','') + field('Qrup adı','name','text','required maxlength="100"') +
-    '</div><button>Yadda saxla</button></form></section>' +
+    select('Rayon','district',districtOptions(profile.district_id)) + select('Qrup','group','') + field('Qrup adı','name','text','required maxlength="100"') +
+    '</div><div id="group-list"></div><button id="group-save">Qrupu əlavə et</button></form></section>' +
     '<section class="panel"><h2>İstifadəçilər və rollar</h2><p class="muted">İstifadəçi hesab yaradıb profilini tamamladıqdan sonra onu seçərək rol təyin edin.</p><form id="roles"><div class="fields">' +
-    select('İstifadəçi','user','<option value="">Seçin</option>' + options(Object.fromEntries(people.filter(p=>p.role!=='admin').map(p=>[p.id,p.full_name+' · '+district(p.district_id)?.name+' · '+roles[p.role]+' · '+p.id])))) +
+    select('İstifadəçi','user','<option value="">Seçin</option>' + options(Object.fromEntries(people.filter(p=>p.role!=='admin').map(p=>[p.id,p.full_name])))) +
     select('Rol','role',options(Object.fromEntries(Object.entries(roles).filter(([key])=>key!=='admin')))) +
     select('Rayon','district',districtOptions()) + select('Birbaşa rəhbər','supervisor','') +
     '</div><button>Rolu təsdiqlə</button></form></section>'+
     '<section class="panel">'+select('İdarə ağacı üçün rayon','tree-area',districtOptions(profile.district_id))+'</section><div id="tree-result"></div>';
+  const districtForm=$('#district');
+  const userSelect=$('#roles select[name=user]');
+  for (const option of userSelect.options) {
+    const person=people.find(p=>p.id===option.value);
+    if (!person) continue;
+    option.dataset.details=[district(person.district_id)?.name || '—',person.full_name,person.phone || '—',
+      person.email || '—',roles[person.role],person.id].join(' · ');
+  }
+  const mapContainer=$('#office-map');
+  const mapToggle=$('#office-map-toggle');
+  let officeMarker;
+  const closeOfficeMap=()=>{
+    if (leaflet) {leaflet.remove(); leaflet=null;}
+    officeMarker=null;
+    mapContainer.hidden=true;
+    mapToggle.setAttribute('aria-expanded','false');
+  };
+  mapToggle.onclick=()=>{
+    if (!mapContainer.hidden) {closeOfficeMap();return;}
+    mapContainer.hidden=false;
+    mapToggle.setAttribute('aria-expanded','true');
+    const {lat,lng}=districtForm.elements;
+    const hasPoint=lat.value!=='' && lng.value!=='' && lat.validity.valid && lng.validity.valid;
+    const center=hasPoint ? [Number(lat.value),Number(lng.value)] : [40.35,47.8];
+    const map=createMap('office-map',center,hasPoint?14:7);
+    if (!map) return;
+    const mark=(point)=>{
+      lat.value=point.lat.toFixed(6);
+      lng.value=point.lng.toFixed(6);
+      if (officeMarker) officeMarker.setLatLng(point);
+      else {
+        officeMarker=L.marker(point,{draggable:true}).addTo(map);
+        officeMarker.on('dragend',()=>mark(officeMarker.getLatLng()));
+      }
+    };
+    if (hasPoint) mark(L.latLng(center));
+    map.on('click',event=>mark(event.latlng));
+  };
   $('#district select').required=false;
+  $('#new-district').onclick=()=>{
+    districtForm.hidden=false;
+    districtForm.reset();
+    districtForm.elements.name.focus();
+  };
   view.querySelectorAll('[data-district]').forEach(btn=>btn.onclick=()=>{
     const d=district(Number(btn.dataset.district));
-    const form=$('#district');
-    for (const name of ['id','name','office_name','phone','whatsapp','lat','lng']) form.elements[name].value=d[name] ?? '';
-    form.elements.service_area.value=d.service_district_id || '';
+    districtForm.hidden=false;
+    closeOfficeMap();
+    for (const name of ['id','name','office_name','office_address','phone','whatsapp','lat','lng']) districtForm.elements[name].value=d[name] ?? '';
+    districtForm.elements.service_area.value=d.service_district_id || '';
     EQControls.refresh();
     $('#district-title').textContent=d.name+' · redaktə';
-    form.elements.name.focus();
+    districtForm.elements.name.focus();
+    districtForm.scrollIntoView({block:'start'});
   });
-  $('#district').onreset=()=>{ $('#district-title').textContent='Yeni rayon'; };
+  districtForm.onreset=()=>{
+    closeOfficeMap();
+    $('#district-title').textContent='Yeni rayon';
+  };
   onForm('#district',async value=>{
-    const record={name:value.get('name').trim(),office_name:value.get('office_name').trim() || null,service_district_id:Number(value.get('service_area')) || null,phone:value.get('phone') || null,whatsapp:value.get('whatsapp') || null,
+    const record={name:value.get('name').trim(),office_name:value.get('office_name').trim() || null,office_address:value.get('office_address').trim() || null,service_district_id:Number(value.get('service_area')) || null,phone:value.get('phone') || null,whatsapp:value.get('whatsapp') || null,
       lat:Number(value.get('lat')),lng:Number(value.get('lng'))};
     const id=value.get('id');
     const table=db.from('eq_districts');
@@ -734,21 +837,35 @@ async function admin(generation) {
     await init();
   });
   const form=$('#group');
+  const updateGroup=()=>{
+    const selection=form.elements.group.value;
+    form.elements.name.value=groups.find(g=>g.id===Number(selection))?.name || '';
+    $('#group-save').textContent=selection==='new'?'Qrupu əlavə et':'Dəyişikliyi saxla';
+  };
   const groupOptions=()=>{
-    form.elements.group.innerHTML='<option value="new">Yeni qrup</option>' +
-      options(Object.fromEntries(groups.filter(g=>g.district_id===Number(form.elements.district.value)).map(g=>[g.id,g.name])));
-    form.elements.name.value='';
+    const local=groups.filter(g=>g.district_id===Number(form.elements.district.value));
+    form.elements.group.innerHTML='<option value="new">Yeni qrup</option>'+options(Object.fromEntries(local.map(g=>[g.id,g.name])));
+    $('#group-list').innerHTML=groupList(local);
+    updateGroup();
+    EQControls.refresh();
   };
   form.elements.district.onchange=groupOptions;
-  form.elements.group.onchange=()=>{ form.elements.name.value=groups.find(g=>g.id===Number(form.elements.group.value))?.name || ''; };
+  form.elements.group.onchange=updateGroup;
   groupOptions();
   onForm('#group',async value=>{
     const id=value.get('group');
+    const area=Number(value.get('district'));
     const table=db.from('eq_groups');
     const name=value.get('name').trim();
-    await data(id==='new' ? table.insert({district_id:Number(value.get('district')),name}) : table.update({name}).eq('id',Number(id)));
+    if (!name) throw Error('Qrupun adını yazın.');
+    await data(id==='new' ? table.insert({district_id:area,name}) : table.update({name}).eq('id',Number(id)).eq('district_id',area));
+    const updated=await data(db.from('eq_groups').select().eq('district_id',area).order('name'));
+    groups.splice(0,groups.length,...groups.filter(g=>g.district_id!==area),...updated);
+    if (!form.isConnected) return;
+    const row=view.querySelector('[data-district="'+area+'"]')?.closest('tr');
+    if (row) row.lastElementChild.textContent=updated.length;
+    groupOptions();
     notify('Qrup yadda saxlanıldı.');
-    await render();
   });
   const roleForm=$('#roles');
   const updateSupervisors=selected=>{

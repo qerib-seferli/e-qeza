@@ -15,11 +15,13 @@ window.EQControls = (() => {
     const query=search.value.trim().toLocaleLowerCase('az');
     const rows=[];
     for (const option of active?.options || []) {
-      if (option.disabled || !option.textContent.toLocaleLowerCase('az').includes(query)) continue;
+      const label=option.dataset.details || option.textContent;
+      if (option.disabled || !query.split(/\s+/).every(term=>label.toLocaleLowerCase('az').includes(term))) continue;
       const button=document.createElement('button');
       button.type='button';
       button.className='ghost';
-      button.textContent=option.textContent;
+      button.textContent=label;
+      if (option.dataset.details) button.classList.add('select-user-row');
       button.setAttribute('aria-pressed',String(option.selected));
       button.onclick=()=>{
         active.value=option.value;
@@ -45,7 +47,9 @@ window.EQControls = (() => {
           trigger=button;
           const label=select.closest('label')?.firstChild?.textContent.trim() || 'Seçin';
           dialog.querySelector('h2').textContent=label.replace(/\s*\*$/,'');
-          search.hidden=select.options.length<9;
+          const userPicker=select.name==='user';
+          dialog.classList.toggle('select-users',userPicker);
+          search.hidden=!userPicker && select.options.length<9;
           search.value='';
           renderOptions();
           dialog.showModal();
