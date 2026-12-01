@@ -1,7 +1,7 @@
-const CACHE = 'eq-shell-v3';
+const CACHE = 'eq-shell-v4';
 const SHELL = ['./', './index.html', './vetendas.html', './dispetcer.html', './icraci.html', './rehber.html', './administrator.html',
-  './assets/js/controls.js?v=3', './assets/js/media.js?v=2', './manifest.webmanifest', './assets/css/app.css?v=3',
-  './assets/js/config.js', './assets/js/app.js?v=3', './assets/img/e-qeza-logo.webp',
+  './assets/js/controls.js?v=3', './assets/js/media.js?v=4', './manifest.webmanifest', './assets/css/app.css?v=4',
+  './assets/vendor/heic2any/heic2any.min.js', './assets/js/config.js', './assets/js/app.js?v=4', './assets/img/e-qeza-logo.webp',
   './assets/img/e-qeza-logo-1x1.webp', './assets/icons/icon-32.png',
   './assets/vendor/leaflet/leaflet.js', './assets/vendor/leaflet/leaflet.css',
   './assets/vendor/supabase/supabase.js', './assets/vendor/inter/wght.css',

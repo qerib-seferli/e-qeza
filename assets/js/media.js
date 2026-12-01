@@ -3,6 +3,26 @@ window.EQMedia = (() => {
   const MB = 1024 * 1024;
   const extensions = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'};
   const inputType = file => file.type || (/\.(heic|heif)$/i.test(file.name) ? 'image/heic' : /\.mov$/i.test(file.name) ? 'video/quicktime' : /\.mp4$/i.test(file.name) ? 'video/mp4' : '');
+  const isHeic=file=>/heic|heif/i.test(file.type) || /\.(heic|heif)$/i.test(file.name);
+  let decoder;
+  async function decodePhoto(file) {
+    if (!isHeic(file)) return file;
+    if (file.size>80*MB) throw Error('Şəkil 80 MB-dan böyükdür.');
+    const original=URL.createObjectURL(file);
+    try { return await photo(file,original); }
+    catch {
+      decoder ||= new Promise((resolve,reject)=>{
+        const script=document.createElement('script');
+        script.src='./assets/vendor/heic2any/heic2any.min.js';
+        script.onload=resolve;
+        script.onerror=()=>{decoder=null;script.remove();reject(Error('HEIC çeviricisi yüklənmədi.'));};
+        document.head.append(script);
+      });
+      await decoder;
+      const converted=await window.heic2any({blob:file,toType:'image/jpeg',quality:.82});
+      return new File([Array.isArray(converted)?converted[0]:converted],file.name.replace(/\.[^.]+$/,'')+'.jpg',{type:'image/jpeg'});
+    } finally { URL.revokeObjectURL(original); }
+  }
   function dimensions(width,height,max) {
     const scale = Math.min(1,max/Math.max(width,height));
     return [Math.max(1,Math.round(width*scale)),Math.max(1,Math.round(height*scale))];
@@ -103,7 +123,8 @@ window.EQMedia = (() => {
     const isVideo=file=>inputType(file).startsWith('video/');
     if (files.length>3 || (files.some(isVideo) && (imagesOnly || files.length!==1))) throw Error('Maksimum 3 şəkil və ya 1 video seçin.');
     const prepared=[];
-    for (const file of files) {
+    for (const input of files) {
+      const file=await decodePhoto(input);
       if (!file.size || file.size>80*MB) throw Error('Boş və ya 80 MB-dan böyük fayl qəbul edilmir.');
       if (isVideo(file) && !extensions[inputType(file)]) throw Error('MP4, MOV və ya WebM video seçin.');
       if (!isVideo(file) && !inputType(file).startsWith('image/')) throw Error('Dəstəklənən foto və ya video seçin.');
@@ -115,5 +136,5 @@ window.EQMedia = (() => {
     }
     return prepared;
   }
-  return {extensions,prepare};
+  return {extensions,prepare,decodePhoto};
 })();
