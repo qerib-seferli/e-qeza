@@ -12,17 +12,20 @@
 <link rel="apple-touch-icon" href="./assets/icons/icon-180.png">
 <link rel="stylesheet" href="./assets/vendor/leaflet/leaflet.css">
 <link rel="stylesheet" href="./assets/vendor/inter/wght.css">
-<link rel="stylesheet" href="./assets/css/app.css">
+<link rel="stylesheet" href="./assets/css/app.css?v=2">
 <script defer src="./assets/vendor/leaflet/leaflet.js"></script>
 <script defer src="./assets/vendor/supabase/supabase.js"></script>
 <script defer src="./assets/js/config.js"></script>
-<script defer src="./assets/js/app.js"></script>
+<script defer src="./assets/js/controls.js?v=2"></script>
+<script defer src="./assets/js/media.js?v=2"></script>
+<script defer src="./assets/js/app.js?v=2"></script>
 </head>
 <body>
 <div id="splash" hidden><img src="./assets/img/e-qeza-logo.webp" alt="ADSEA e-Qəza"></div>
-<header class="top"><a href="#home" class="brand"><img src="./assets/img/e-qeza-logo-1x1.webp" alt=""><span>ADSEA<strong>e-Qəza</strong></span></a><span id="identity"></span><button type="button" id="theme" class="ghost">Tema</button></header>
+<header class="top"><a href="#home" class="brand"><img src="./assets/img/e-qeza-logo-1x1.webp" alt=""><span>ADSEA<strong>e-Qəza</strong></span></a><span id="identity"></span><button type="button" id="theme" class="ghost" aria-label="Temanı dəyiş"></button></header>
 <div class="layout"><nav id="nav" aria-label="Əsas menyu" hidden></nav><main id="view" tabindex="-1"><p>e-Qəza açılır…</p></main></div>
 <div id="toast" role="status" hidden></div>
+<dialog id="select-dialog" aria-labelledby="select-title"><div class="select-dialog-body"><div class="select-head"><h2 id="select-title">Seçin</h2><button type="button" class="ghost" data-close aria-label="Bağla">×</button></div><input type="search" placeholder="Axtar" aria-label="Seçimlərdə axtar"><div class="select-options"></div></div></dialog>
 <noscript>e-Qəza üçün JavaScript aktiv olmalıdır.</noscript>
 </body>
 </html>

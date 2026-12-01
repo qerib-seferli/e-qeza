@@ -8,17 +8,6 @@ if (standalone && !sessionStorage.getItem('eq-splash')) {
   sessionStorage.setItem('eq-splash', '1');
   setTimeout(() => { $('#splash').hidden = true; }, 1050);
 }
-const theme = localStorage.getItem('eq-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-function applyTheme(value) {
-  document.documentElement.dataset.theme = value;
-  $('#theme').textContent = value === 'dark' ? '☀ Açıq' : '☾ Qaranlıq';
-}
-applyTheme(theme);
-$('#theme').onclick = () => {
-  const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('eq-theme', value);
-  applyTheme(value);
-};
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(console.warn);
 const db = window.supabase?.createClient(EQ_CONFIG.url, EQ_CONFIG.key);
 const roles = {citizen:'Vətəndaş',dispatcher:'Dispetçer',engineer:'Baş mühəndis',deputy:'Müavin',crew:'İcraçı / briqada',director:'Rayon müdiri',admin:'Mərkəzi administrator'};
@@ -34,17 +23,68 @@ const paths = {
   water:'M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0c0-4-4-8-7-13z M8 15a4 4 0 0 0 4 4',
   chart:'M4 3v17h17 M8 16v-4 M13 16V8 M18 16V5',
   admin:'M12 2l8 4v7c0 4-5 8-8 9-3-1-8-5-8-9V6z M9 12l2 2 4-5',
+  sun:'M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2 M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10z',
+  moon:'M20 15a8.5 8.5 0 0 1-11-11 8.5 8.5 0 1 0 11 11z',
+  eye:'M2 12s4-6 10-6 10 6 10 6-4 6-10 6-10-6-10-6z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  eyeoff:'m3 3 18 18 M10 6h2c6 0 10 6 10 6s-1 2-3 3 M6 7l-4 5s4 6 10 6l4-1',
+  camera:'M3 7h4l2-3h6l2 3h4v13H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
+  video:'M3 6h12v12H3z M15 10l6-4v12l-6-4',
+  photo:'M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M16 8h1',
   phone:'M7 3H4c-2 8 9 19 17 17v-4l-5-2-2 2a15 15 0 0 1-6-6l2-2z'
 };
 const icon = key => '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[key] + '"/></svg>';
+const theme = localStorage.getItem('eq-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+function applyTheme(value) {
+  document.documentElement.dataset.theme = value;
+  const label=value==='dark'?'Açıq temaya keç':'Qaranlıq temaya keç';
+  $('#theme').innerHTML=icon(value==='dark'?'sun':'moon');
+  $('#theme').setAttribute('aria-label',label);
+  $('#theme').title=label;
+}
+applyTheme(theme);
+$('#theme').onclick = () => {
+  const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('eq-theme', value);
+  applyTheme(value);
+};
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let recovering = new URLSearchParams(location.hash.slice(1)).get('type')==='recovery';
+db?.auth.onAuthStateChange(event=>{ if(event==='PASSWORD_RECOVERY') recovering=true; });
 let session, profile, districts = [], leaflet, routeGeneration = 0, authMode = 'login', toastTimer, reportDraft;
 const b = (label, href, key) => '<a class="button" href="#' + href + '">' + (key ? icon(key) : '') + label + '</a>';
 const page = (title, extra = '') => '<div class="page-head"><h1>' + title + '</h1>' + extra + '</div>';
 const options = (o, selected) => Object.entries(o).map(([id,name]) => '<option value="' + esc(id) + '"' + (String(id) === String(selected) ? ' selected' : '') + '>' + esc(name) + '</option>').join('');
-const districtOptions = selected => options(Object.fromEntries(districts.map(d => [d.id,d.name])), selected);
+const districtOptions = selected => districts.map(d=>'<option value="'+d.id+'"'+
+  (String(selected)===String(d.id)?' selected':'')+'>'+esc(d.name+(d.area_kind && !d.name.endsWith('şəhəri') && d.area_kind!=='şəhər rayonu' ? ' · '+d.area_kind : ''))+'</option>').join('');
 const district = id => districts.find(d => d.id === id);
 const field = (label, name, type, attrs = '') => '<label>' + label + '<input name="' + name + '" type="' + type + '" ' + attrs + '></label>';
+const passwordField = (title, autocomplete) => '<div class="password-wrap"><label>' + title +
+  '<input name="password" type="password" required autocomplete="' + autocomplete + '"' +
+  (autocomplete==='new-password'?' minlength="8"':'') + '></label>' +
+  '<button type="button" class="ghost password-toggle" aria-label="Şifrəni göstər" aria-pressed="false">' + icon('eye') + '</button></div>';
+view.addEventListener('click',event=>{
+  const toggle=event.target.closest('.password-toggle');
+  if (!toggle) return;
+  const input=toggle.previousElementSibling.querySelector('input');
+  const show=input.type==='password';
+  input.type=show?'text':'password';
+  toggle.innerHTML=icon(show?'eyeoff':'eye');
+  toggle.setAttribute('aria-pressed',show);
+  toggle.setAttribute('aria-label',show?'Şifrəni gizlət':'Şifrəni göstər');
+});
+view.addEventListener('invalid',event=>{
+  event.preventDefault();
+  const field=event.target;
+  const label=field.closest('label')?.firstChild?.textContent.trim() || 'Məlumat';
+  const message=field.validity.valueMissing?'Bu sahəni doldurun.':
+    field.validity.typeMismatch?'Düzgün e-poçt ünvanı daxil edin.':
+    field.validity.tooShort?'Daha uzun dəyər daxil edin.':'Dəyərin formatını və həddini yoxlayın.';
+  const form=field.form;
+  if (!form?.querySelector(':invalid') || form.querySelector(':invalid')===field) {
+    (field.classList.contains('select-native') ? field.nextElementSibling : field).focus();
+    notify(label + ' · ' + message);
+  }
+},true);
 const select = (label, name, choices) => '<label>' + label + '<select name="' + name + '" required>' + choices + '</select></label>';
 const data = async promise => { const res = await promise; if (res.error) throw res.error; return res.data; };
 const rpc = (name, args) => data(db.rpc('eq_' + name, args));
@@ -79,7 +119,7 @@ const go = route => location.hash.slice(1) === route ? render() : (location.hash
 function navLinks(route) {
   const list = profile.role === 'citizen'
     ? [['home','Ana səhifə','home'],['reports','Müraciətlər','list'],['notifications','Bildirişlər','bell'],['profile','Profil','user']]
-    : [['home','İcmal','home'],['reports','Müraciətlər','list'],['map','Xəritə','map'], ...(manager() ? [['analytics','Hesabat','chart']] : []), ...(profile.role === 'admin' ? [['admin','İdarəetmə','admin']] : []),['notifications','Bildirişlər','bell'],['profile','Profil','user']];
+    : [['home',profile.role==='dispatcher'?'Qəbul paneli':manager()?'İcmal':'İş paneli','home'],['reports',manager()?'Müraciətlər':'Tapşırıqlar','list'],['map','Xəritə','map'], ...(manager() ? [['analytics','Hesabat','chart']] : []), ...(profile.role === 'admin' ? [['admin','İdarəetmə','admin']] : []), ...(profile.role==='director' ? [['staff','Əməkdaşlar','user']] : []),['notifications','Bildirişlər','bell'],['profile','Profil','user']];
   nav.innerHTML = list.map(([path,label,key]) => '<a href="#' + path + '"' + (route === path ? ' aria-current="page"' : '') + '>' + icon(key) + '<span>' + label + '</span>' + (path === 'notifications' ? '<span class="count" id="unread" hidden></span>' : '') + '</a>').join('');
 }
 async function init() {
@@ -89,15 +129,39 @@ async function init() {
     data(db.from('eq_districts').select().order('name')),
     session ? data(db.from('eq_profiles').select().eq('id',session.user.id).maybeSingle()) : null
   ]);
+  districts.sort((a,b)=>a.name.localeCompare(b.name,'az'));
+  const seed=session?.user.user_metadata?.eq_signup;
+  if (session && !profile && seed && !recovering && districts.some(d=>d.id===seed.district)) {
+    await rpc('profile',{p_name:seed.name,p_phone:seed.phone,p_district:seed.district});
+    profile=await data(db.from('eq_profiles').select().eq('id',session.user.id).maybeSingle());
+  }
+  if (!recovering) {
+    const files={citizen:'vetendas.html',dispatcher:'dispetcer.html',engineer:'icraci.html',deputy:'icraci.html',crew:'icraci.html',director:'rehber.html',admin:'administrator.html'};
+    const target=profile ? files[profile.role] : 'index.html';
+    const current=location.pathname.split('/').pop() || 'index.html';
+    if (target && current!==target) {
+      location.replace('./'+target+(profile && current==='index.html' ? location.hash : ''));
+      return;
+    }
+  }
   await render();
 }
 async function render() {
   const generation = ++routeGeneration;
   if (leaflet) { leaflet.remove(); leaflet = null; }
   const route = location.hash.slice(1) || 'home';
-  $('#identity').textContent = profile ? (district(profile.district_id)?.name || '') + ' · ' + roles[profile.role] : '';
-  nav.hidden = !profile;
-  if (!session) return auth();
+  $('#identity').innerHTML = profile ? '<span>'+esc(profile.role==='admin' ? roles.admin :
+    (district(profile.district_id)?.name || '')+' · '+roles[profile.role])+'</span><strong>'+esc(profile.full_name)+'</strong>' : '';
+  nav.hidden = !profile || recovering;
+  if (recovering && session) return recoveryPage();
+  if (!session) {
+    if (recovering) {
+      recovering=false;
+      authMode='recover';
+      notify('Bərpa keçidi etibarsızdır və ya vaxtı bitib. Yeni keçid istəyin.');
+    }
+    return auth();
+  }
   if (!profile) return profilePage(true);
   view.oninput = null;
   navLinks(route.startsWith('report/') ? 'reports' : route);
@@ -116,6 +180,11 @@ async function render() {
     if (route.startsWith('report/')) return await reportDetail(route.slice(7), generation);
     if (route === 'notifications') return await notifications(generation);
     if (route === 'admin' && profile.role === 'admin') return await admin(generation);
+    if (route === 'staff' && profile.role === 'director') {
+      const staff=await rpc('staff_tree');
+      if(generation===routeGeneration) view.innerHTML=page('İdarənin əməkdaşları')+staffTree(staff,[district(profile.district_id)]);
+      return;
+    }
     go('home');
   } catch (error) {
     if (generation === routeGeneration) errorView(error);
@@ -127,32 +196,74 @@ function errorView(error) {
   view.innerHTML = '<section class="panel"><h1>Məlumat açıla bilmədi</h1><p>' + esc(error.message) + '</p><button id="retry">Yenidən yoxla</button></section>';
   $('#retry').onclick = () => init().catch(errorView);
 }
+function normalizedPhone(value) {
+  const digits=String(value || '').replace(/[^0-9]/g,'');
+  const national=digits.length===12 && digits.startsWith('994') ? digits.slice(3) :
+    digits.length===10 && digits.startsWith('0') ? digits.slice(1) : digits;
+  if(!/^[0-9]{9}$/.test(national)) throw Error('Telefonu +994501234567 formatında yazın.');
+  return '+994'+national;
+}
+function recoveryPage() {
+  view.innerHTML=page('Yeni şifrə seç')+'<section class="panel auth"><form id="recover-update">'+
+    passwordField('Yeni şifrə','new-password')+'<button>Şifrəni yenilə</button></form></section>';
+  onForm('#recover-update',async values=>{
+    await data(db.auth.updateUser({password:values.get('password')}));
+    recovering=false;
+    await data(db.auth.signOut());
+    authMode='login';
+    history.replaceState(null,'',new URL('./',location.href));
+    notify('Şifrə yeniləndi. Yeni şifrə ilə daxil olun.');
+    await init();
+  });
+}
 function auth() {
-  const signup = authMode === 'signup';
-  view.innerHTML = '<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>ADSEA e-Qəza</h1><div class="switch"><button id="login" class="' + (signup ? 'ghost' : '') + '">Daxil ol</button><button id="signup" class="' + (signup ? '' : 'ghost') + '">Qeydiyyat</button></div><form id="auth">' +
-    field('E-poçt','email','email','required autocomplete="email"') + field('Şifrə','password','password','required minlength="8" autocomplete="' + (signup?'new-password':'current-password') + '"') +
-    (signup ? '<label class="check"><input required type="checkbox">Müraciətin aidiyyəti su idarəsinə göndərilməsi üçün məlumatlarımın işlənməsinə razıyam.</label>' : '') +
-    '<button type="submit">' + (signup ? 'Qeydiyyatdan keç' : 'Daxil ol') + '</button></form><p id="auth-info" class="muted" aria-live="polite"></p></section>';
-  $('#signup').onclick = () => { authMode = 'signup'; auth(); };
-  $('#login').onclick = () => { authMode = 'login'; auth(); };
-  onForm('#auth', async values => {
-    const credentials = {email:String(values.get('email')).trim(),password:values.get('password')};
-    const result = signup ? await data(db.auth.signUp({...credentials,options:{emailRedirectTo:new URL('./',location.href).href}})) : await data(db.auth.signInWithPassword(credentials));
-    if (result.session) { await init(); return; }
-    $('#auth-info').textContent = 'E-poçtunuza göndərilən təsdiq keçidini açın, sonra daxil olun.';
+  const signup=authMode==='signup';
+  const recovery=authMode==='recover';
+  const email=field('E-poçt','email','email','required autocomplete="email" autocapitalize="none"');
+  view.innerHTML='<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>ADSEA e-Qəza</h1>'+
+    '<div class="switch"><button id="login" class="'+(signup || recovery?'ghost':'')+'">Daxil ol</button><button id="signup" class="'+
+    (signup?'':'ghost')+'">Qeydiyyat</button></div><form id="auth">'+
+    (signup ? '<div class="fields">'+field('Ad','first_name','text','required maxlength="59" autocomplete="given-name"')+
+    field('Soyad','last_name','text','required maxlength="60" autocomplete="family-name"')+'</div>'+
+    field('Telefon','phone','tel','required autocomplete="tel" placeholder="+994501234567"')+
+    select('Yaşayış rayonu','district','<option value="">Rayon və ya şəhər seç</option>'+districtOptions()) : '')+
+    email+(recovery?'':passwordField('Şifrə',signup?'new-password':'current-password'))+
+    (signup?'<label class="check"><input name="consent" required type="checkbox">Müraciətin göndərilməsi üçün məlumatlarımın işlənməsinə razıyam.</label>':'')+
+    '<button type="submit">'+(signup?'Qeydiyyatdan keç':recovery?'Bərpa keçidi göndər':'Daxil ol')+'</button></form>'+
+    (!signup&&!recovery?'<p><button class="ghost" id="forgot" type="button">Şifrəni unutdum</button></p>':'')+
+    '<p id="auth-info" class="muted" aria-live="polite"></p></section>';
+  $('#signup').onclick=()=>{authMode='signup';auth();};
+  $('#login').onclick=()=>{authMode='login';auth();};
+  if($('#forgot')) $('#forgot').onclick=()=>{authMode='recover';auth();};
+  onForm('#auth',async values=>{
+    const email=String(values.get('email')).trim();
+    const redirectTo=new URL('./',location.href).href;
+    if(recovery) {
+      await data(db.auth.resetPasswordForEmail(email,{redirectTo}));
+      $('#auth-info').textContent='Hesab mövcuddursa, bərpa keçidi e-poçta göndəriləcək.';
+      return;
+    }
+    const credentials={email,password:values.get('password')};
+    const seed=signup?{name:(values.get('first_name').trim()+' '+values.get('last_name').trim()).trim(),
+      phone:normalizedPhone(values.get('phone')),district:Number(values.get('district'))}:null;
+    if(seed && (!values.get('first_name').trim() || !values.get('last_name').trim())) throw Error('Ad və soyadı doldurun.');
+    const result=signup ? await data(db.auth.signUp({...credentials,options:{emailRedirectTo:redirectTo,data:{eq_signup:seed}}})) :
+      await data(db.auth.signInWithPassword(credentials));
+    if(result.session) { await init(); return; }
+    $('#auth-info').textContent='E-poçt təsdiqi aktivdir. Qeydiyyatı bitirmək üçün göndərilən keçidi açın.';
   });
 }
 function profilePage(initial) {
   view.innerHTML = page(initial ? 'Profili tamamla' : 'Profil') +
     '<section class="panel"><form id="profile-form">' +
     '<div class="fields">' + field('Ad və soyad *','name','text','required maxlength="120" minlength="2" autocomplete="name" value="' + esc(profile?.full_name) + '"') +
-    field('Telefon *','phone','tel','required pattern="[+]994[0-9]{9}" placeholder="+994501234567" autocomplete="tel" value="' + esc(profile?.phone) + '"') +
+    field('Telefon' + ((!profile || profile.role==='citizen')?' *':''),'phone','tel',((!profile || profile.role==='citizen')?'required ':'')+'placeholder="+994501234567" autocomplete="tel" value="' + esc(profile?.phone) + '"') +
     select('Yaşayış rayonu *','district','<option value="">Rayon seç</option>' + districtOptions(profile?.district_id)) + '</div><button type="submit">Yadda saxla</button></form></section>' +
-    (initial ? '' : '<section class="panel"><h2>Şifrəni dəyiş</h2><form id="password">' + field('Yeni şifrə','password','password','required minlength="8" autocomplete="new-password"') + '<button>Şifrəni yenilə</button></form></section>') +
+    (initial ? '' : '<section class="panel"><h2>Şifrəni dəyiş</h2><form id="password">' + passwordField('Yeni şifrə','new-password') + '<button>Şifrəni yenilə</button></form></section>') +
     '<button class="danger" id="sign-out">Hesabdan çıx</button>';
   if (profile && profile.role !== 'citizen') $('#profile-form select').disabled = true;
   onForm('#profile-form', async values => {
-    await rpc('profile',{p_name:values.get('name'),p_phone:values.get('phone'),p_district:Number(values.get('district') || profile?.district_id)});
+    await rpc('profile',{p_name:values.get('name'),p_phone:values.get('phone') ? normalizedPhone(values.get('phone')) : null,p_district:Number(values.get('district') || profile?.district_id)});
     notify('Profil yadda saxlanıldı.');
     if (initial) location.hash = 'home';
     await init();
@@ -179,20 +290,26 @@ async function home(generation) {
   const reports = await getReports();
   if (generation !== routeGeneration) return;
   if (profile.role !== 'citizen') {
-    view.innerHTML = page(profile.role === 'admin' ? 'ADSEA · Ümumi icmal' : esc(district(profile.district_id)?.name) + ' · İcmal',
+    const role=profile.role;
+    const inbox=role==='dispatcher' ? reports.filter(r=>['new','pending'].includes(r.status)) :
+      ['engineer','deputy','crew'].includes(role) ? reports.filter(r=>!terminal(r)) : reports;
+    const inboxTitle=role==='dispatcher'?'Qəbul və yönləndirmə növbəsi':manager()?'Son müraciətlər':'Aktiv tapşırıqlar';
+    view.innerHTML = page(profile.role === 'admin' ? 'ADSEA · Ümumi icmal' : profile.role==='dispatcher' ? 'Müraciətlərin qəbul paneli' :
+      profile.role==='director' ? 'Rayon rəhbərliyi' : 'Mənə təyin olunan işlər',
       '<p class="muted">' + roles[profile.role] + '</p>') + kpis(reports) +
       '<div class="grid">' + tile('Müraciətlər','reports','list') + tile('Qəza xəritəsi','map','map') +
-      (manager() ? tile('İcra hesabatı','analytics','chart') : '') + '</div>' +
-      '<section class="panel"><h2>Son müraciətlər</h2>' + reportTable(reports.slice(0,7)) + '</section>';
+      (manager() ? tile('İcra hesabatı','analytics','chart') : '') + (profile.role==='director'?tile('İdarənin əməkdaşları','staff','user'):'') + '</div>' +
+      '<section class="panel"><h2>'+inboxTitle+'</h2>' + reportTable(inbox.slice(0,7)) + '</section>';
     return;
   }
   const d = district(profile.district_id);
+  const office = district(d?.service_district_id) || d;
   const contact = (label, url) => url ? '<a class="button ghost" href="' + esc(url) + '">' + icon('phone') + label + '</a>' : '<span class="muted">' + label + ' üçün nömrə təyin edilməyib.</span>';
-  view.innerHTML = '<section class="hero"><div><p>' + esc(d?.name) + ' rayonu</p><h1>Qəza bildir</h1><p>Su qəzasını aidiyyəti rayon idarəsinə göndər.</p>' +
+  view.innerHTML = '<section class="hero"><div><p>' + esc(d?.name) + '</p><h1>Qəza bildir</h1><p>Su qəzasını aidiyyəti rayon idarəsinə göndər.</p>' +
     b('Yeni müraciət','new','water') + '</div><img src="./assets/img/e-qeza-logo-1x1.webp" alt=""></section>' +
     '<div class="grid">' + tile('Müraciətlərim','reports','list') + tile('Qəza xəritəsi','map','map') + tile('Profilim','profile','user') + '</div>' +
-    '<section class="panel"><h2>Rayon idarəsi ilə əlaqə</h2><div class="actions">' +
-    contact('Zəng et',d?.phone && 'tel:' + d.phone) + contact('WhatsApp',d?.whatsapp && 'https://wa.me/' + d.whatsapp.slice(1)) + '</div></section>' +
+    '<section class="panel"><h2>Rayon idarəsi ilə əlaqə</h2>' + (office?.office_name ? '<p>'+esc(office.office_name)+'</p>' : '') + '<div class="actions">' +
+    contact('Zəng et',office?.phone && 'tel:' + office.phone) + contact('WhatsApp',office?.whatsapp && 'https://wa.me/' + office.whatsapp.slice(1)) + '</div></section>' +
     '<section class="panel"><h2>Son müraciət</h2>' + reportTable(reports.slice(0,1)) + '</section>';
 }
 function reportTable(reports) {
@@ -226,6 +343,7 @@ function createMap(id, center, zoom) {
     return null;
   }
   leaflet = L.map(element).setView(center,zoom);
+  leaflet.attributionControl.setPrefix(false);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'}).addTo(leaflet);
   return leaflet;
 }
@@ -241,7 +359,7 @@ function mapPage(reports) {
   if (markers.length > 1) map.fitBounds(L.featureGroup(markers).getBounds(),{padding:[20,20],maxZoom:16});
   if (markers.length === 1) map.setView(markers[0].getLatLng(),16);
 }
-const allowed = {'image/jpeg':'jpg','image/png':'png','image/webp':'webp','video/mp4':'mp4','video/webm':'webm','video/quicktime':'mov'};
+const allowed = EQMedia.extensions;
 async function uploadFiles(id, stage, files) {
   const paths = [];
   try {
@@ -256,12 +374,58 @@ async function uploadFiles(id, stage, files) {
   }
   return paths;
 }
-function validateFiles(input, imagesOnly) {
-  const files = [...input.files];
-  if (files.length > 3 || files.some(f => !allowed[f.type] || f.size > 20971520 || f.size === 0) ||
-      (files.some(f => !f.type.startsWith('image/')) && (imagesOnly || files.length !== 1)))
-    throw Error(imagesOnly ? 'Hər biri 20 MB-dək maksimum 3 şəkil seçin.' : 'Hər fayl 20 MB-dək olmalıdır. Maksimum 3 şəkil və ya 1 video seçin.');
-  return files;
+function mediaPicker(imagesOnly=false) {
+  const picker=(name,label,key,accept,attrs='')=>'<label class="button ghost media-pick">'+icon(key)+label+
+    '<input type="file" name="'+name+'" aria-label="'+label+'" accept="'+accept+'" '+attrs+'></label>';
+  return '<div class="media-picker"><div class="actions">'+
+    picker('gallery',imagesOnly?'Şəkil seç':'Foto / video seç','photo',imagesOnly?'image/*':'image/*,video/mp4,video/quicktime,video/webm','multiple')+
+    picker('camera','Foto çək','camera','image/*','capture="environment"')+
+    (imagesOnly?'':picker('video-camera','Video çək','video','video/*','capture="environment"'))+
+    '</div><small>Maksimum 3 şəkil'+(imagesOnly?' və ya daha az.':' və ya 30 saniyəlik 1 video.')+
+    '</small><div class="media-selection" aria-live="polite"></div><p class="media-progress muted" aria-live="polite" hidden></p></div>';
+}
+function bindMedia(form,imagesOnly=false) {
+  let files=[];
+  let prepared;
+  const picker=form.querySelector('.media-picker');
+  const progress=picker.querySelector('.media-progress');
+  const list=picker.querySelector('.media-selection');
+  const update=()=>{
+    list.replaceChildren(...files.map((file,index)=>{
+      const button=document.createElement('button');
+      button.type='button';
+      button.className='ghost media-item';
+      button.textContent=file.name+' ×';
+      button.setAttribute('aria-label',file.name+' faylını sil');
+      button.onclick=()=>{files.splice(index,1); prepared=null; update();};
+      return button;
+    }));
+  };
+  for (const input of picker.querySelectorAll('input[type=file]')) input.onchange=()=>{
+    const incoming=[...input.files];
+    input.value='';
+    if (!incoming.length) return;
+    const isVideo=file=>file.type.startsWith('video/') || /\.(mov|mp4|webm)$/i.test(file.name);
+    const next=input.name==='gallery' ? incoming : incoming.some(isVideo) || files.some(isVideo) ? incoming : [...files,...incoming];
+    if (next.length>3 || (next.some(isVideo) && (imagesOnly || next.length!==1))) {
+      notify('Maksimum 3 şəkil və ya 1 video seçin.');
+      return;
+    }
+    files=next;
+    prepared=null;
+    update();
+  };
+  return async ()=>{
+    if (prepared) return prepared;
+    const selected=files.slice();
+    picker.inert=true;
+    progress.hidden=false;
+    try {
+      prepared=await EQMedia.prepare(selected,imagesOnly,message=>{progress.textContent=message;});
+      if (!form.isConnected) throw Error('Əməliyyat dayandırıldı.');
+      return prepared;
+    } finally {picker.inert=false;progress.hidden=true;}
+  };
 }
 function newReport() {
   const d = district(profile.district_id);
@@ -269,9 +433,9 @@ function newReport() {
     select('Sahə *','category',options(categories)) + select('Qəza növü *','kind','') +
     select('Qəza rayonu *','district',districtOptions(d?.id)) + field('Ünvan və küçə *','address','text','required minlength="3" maxlength="200"') + '</div>' +
     '<label>Açıqlama *<textarea name="description" required maxlength="100"></textarea><small id="characters">0 / 100</small></label>' +
-    field('3 şəkil və ya 1 video. Hər fayl maksimum 20 MB.','files','file','multiple accept="' + Object.keys(allowed).join(',') + '"') +
+    mediaPicker() +
     '<div><div class="actions"><button type="button" class="ghost" id="locate">' + icon('map') + 'Cari konumu götür</button><span class="muted">Xəritəyə toxunaraq nöqtəni seçə bilərsiniz.</span></div><div id="map" class="map"></div></div>' +
-    '<div class="fields">' + field('Enlik *','lat','number','required min="-90" max="90" step="any"') + field('Uzunluq *','lng','number','required min="-180" max="180" step="any"') + '</div><button>Göndər</button></form></section>';
+    '<div class="coordinate-fields">' + field('Enlik *','lat','number','required min="-90" max="90" step="any"') + field('Uzunluq *','lng','number','required min="-180" max="180" step="any"') + '</div><button>Göndər</button></form></section>';
   const map = createMap('map',[d?.lat ?? 40.375,d?.lng ?? 47.126],13);
   let mark;
   const pin = (lat,lng,center) => {
@@ -303,8 +467,9 @@ function newReport() {
   $('[name=category]').onchange = updateKinds;
   updateKinds();
   $('[name=description]').oninput = event => { $('#characters').textContent = event.target.value.length + ' / 100'; };
-  onForm('#new-report',async (values,form) => {
-    const files = validateFiles(form.elements.files,false);
+  const prepareMedia=bindMedia($('#new-report'));
+  onForm('#new-report',async values => {
+    const files=await prepareMedia();
     const args = {p_category:values.get('category'),p_kind:values.get('kind'),p_district:Number(values.get('district')),
       p_address:values.get('address'),p_description:values.get('description'),p_lat:Number(values.get('lat')),p_lng:Number(values.get('lng'))};
     const signature = JSON.stringify(args);
@@ -361,7 +526,7 @@ async function reportDetail(id,generation) {
     (executor && r.status === 'accepted' ? action('start','İşə başla','') : '') +
     (manager() && ['completed','rejected'].includes(r.status) ? action('archive','Arxivləşdir') : '') + '</div>' +
     (executor && r.status === 'progress' ? '<form id="complete"><label>Görülən işlər<textarea name="note" required maxlength="2000"></textarea></label>' +
-      field('İcra fotoları','files','file','multiple accept="image/jpeg,image/png,image/webp"') + '<button>İcranı yekunlaşdır</button></form>' : '') +
+      mediaPicker(true) + '<button>İcranı yekunlaşdır</button></form>' : '') +
     ((manager() || executor) && active ? '<details><summary>Rədd et</summary><form id="reject"><label>Rədd səbəbi<textarea name="note" required maxlength="2000"></textarea></label><button class="danger">Rədd et</button></form></details>' : '') +
     '<p class="muted"></p>' + events.map(e => '<p>' + badge(e.status) + ' <small>' + date(e.created_at) + '</small></p>').join('') + '</section>';
   const map = createMap('map',[r.lat,r.lng],16);
@@ -385,19 +550,22 @@ async function reportDetail(id,generation) {
   if (canCrew) onForm('#crew',value => act('crew',{p_target:value.get('target')}));
   if ($('#route')) onForm('#route',value => {
     const selected = Number(value.get('district'));
-    if (selected === r.district_id) throw Error('Başqa rayon seçin.');
-    return act('route',{p_district:selected});
+    if ((district(selected)?.service_district_id || selected) === r.district_id) throw Error('Başqa rayon seçin.');
+    return act('route',{p_district:district(selected)?.service_district_id || selected});
   });
   if ($('#reject')) onForm('#reject',value => act('reject',{p_note:value.get('note')}));
-  if ($('#complete')) onForm('#complete',async (value,form) => {
-    const files = validateFiles(form.elements.files,true);
+  if ($('#complete')) {
+    const prepareMedia=bindMedia($('#complete'),true);
+    onForm('#complete',async value => {
+    const files=await prepareMedia();
     const media = await uploadFiles(id,'result',files);
     try { await act('complete',{p_note:value.get('note'),p_media:media}); }
     catch (error) {
       if (media.length) await db.storage.from('eq-media').remove(media);
       throw error;
     }
-  });
+    });
+  }
   const items = [...r.media,...r.result_media];
   const signed = await Promise.all(items.map(async path => {
     try { return {path,url:(await data(db.storage.from('eq-media').createSignedUrl(path,300))).signedUrl}; }
@@ -512,34 +680,52 @@ async function notifications(generation) {
     } catch (error) { notify(error.message); }
   };
 }
+function staffTree(people, areas) {
+  const staff=people.filter(p=>p.role!=='admin' && p.role!=='citizen');
+  const branch=(person,team)=>'<li><strong>'+esc(person.full_name)+'</strong> <small>'+roles[person.role]+'</small>'+
+    (team.some(p=>p.supervisor_id===person.id)?'<ul>'+team.filter(p=>p.supervisor_id===person.id).map(p=>branch(p,team)).join('')+'</ul>':'')+'</li>';
+  return '<div id="staff-tree">'+areas.filter(Boolean).map(d=>{
+    const team=staff.filter(p=>p.district_id===d.id);
+    return '<section class="panel"><h2>'+esc(d.office_name || d.name)+'</h2>'+
+      (team.length ? '<ul class="staff-tree">'+team.filter(p=>!p.supervisor_id || !team.some(x=>x.id===p.supervisor_id))
+        .sort((a,b)=>Number(b.role==='director')-Number(a.role==='director')).map(p=>branch(p,team)).join('')+'</ul>'
+        : '<p class="muted">Əməkdaş təyin edilməyib.</p>')+'</section>';
+  }).join('')+'</div>';
+}
 async function admin(generation) {
-  const [people,groups]=await Promise.all([rpc('candidates'),data(db.from('eq_groups').select().order('name'))]);
+  const [people,groups]=await Promise.all([rpc('staff_tree'),data(db.from('eq_groups').select().order('name'))]);
   if (generation!==routeGeneration) return;
   const phoneAttrs='pattern="[+][1-9][0-9]{7,14}" placeholder="+994501234567"';
   view.innerHTML=page('Mərkəzi idarəetmə') +
-    '<section class="panel"><h2>Rayon idarələri</h2><div class="scroll"><table><thead><tr><th>Rayon</th><th>Telefon</th><th>WhatsApp</th><th>Məsul qruplar</th></tr></thead><tbody>' +
-    districts.map(d=>'<tr><td><button class="ghost" type="button" data-district="'+d.id+'">'+esc(d.name)+'</button></td><td>'+esc(d.phone || '—')+'</td><td>'+esc(d.whatsapp || '—')+'</td><td>'+groups.filter(g=>g.district_id===d.id).length+'</td></tr>').join('') +
+    '<section class="panel"><h2>Rayon idarələri</h2><div class="scroll"><table><thead><tr><th>Rayon</th><th>İdarə</th><th>Telefon</th><th>WhatsApp</th><th>Məsul qruplar</th></tr></thead><tbody>' +
+    districts.map(d=>'<tr><td><button class="ghost" type="button" data-district="'+d.id+'">'+esc(d.name)+'</button></td><td>'+esc(d.office_name || district(d.service_district_id)?.office_name || district(d.service_district_id)?.name || '—')+'</td><td>'+esc(d.phone || '—')+'</td><td>'+esc(d.whatsapp || '—')+'</td><td>'+groups.filter(g=>g.district_id===d.id).length+'</td></tr>').join('') +
     '</tbody></table></div><h3 id="district-title">Yeni rayon</h3><form id="district"><input type="hidden" name="id"><div class="fields">' +
-    field('Rayon adı','name','text','required maxlength="100"') + field('Telefon','phone','tel',phoneAttrs) + field('WhatsApp','whatsapp','tel',phoneAttrs) +
+    field('Rayon adı','name','text','required maxlength="100"') + field('İdarənin adı','office_name','text','maxlength="160"') +
+    select('Xidmət göstərən digər idarə','service_area','<option value="">Öz idarəsi</option>'+districtOptions()) + field('Telefon','phone','tel',phoneAttrs) + field('WhatsApp','whatsapp','tel',phoneAttrs) +
     field('Xəritə mərkəzi · enlik','lat','number','required min="-90" max="90" step="any"') + field('Xəritə mərkəzi · uzunluq','lng','number','required min="-180" max="180" step="any"') +
     '</div><div class="actions"><button>Yadda saxla</button><button type="reset" class="ghost">Yeni rayon</button></div></form></section>' +
     '<section class="panel"><h2>Məsul qruplar</h2><form id="group"><div class="fields">' +
     select('Rayon','district',districtOptions()) + select('Qrup','group','') + field('Qrup adı','name','text','required maxlength="100"') +
     '</div><button>Yadda saxla</button></form></section>' +
     '<section class="panel"><h2>İstifadəçilər və rollar</h2><p class="muted">İstifadəçi hesab yaradıb profilini tamamladıqdan sonra onu seçərək rol təyin edin.</p><form id="roles"><div class="fields">' +
-    select('İstifadəçi','user','<option value="">Seçin</option>' + options(Object.fromEntries(people.filter(p=>p.role!=='admin').map(p=>[p.id,p.full_name+' · '+district(p.district_id)?.name+' · '+roles[p.role]])))) +
+    select('İstifadəçi','user','<option value="">Seçin</option>' + options(Object.fromEntries(people.filter(p=>p.role!=='admin').map(p=>[p.id,p.full_name+' · '+district(p.district_id)?.name+' · '+roles[p.role]+' · '+p.id])))) +
     select('Rol','role',options(Object.fromEntries(Object.entries(roles).filter(([key])=>key!=='admin')))) +
-    select('Rayon','district',districtOptions()) + '</div><button>Rolu təsdiqlə</button></form></section>';
+    select('Rayon','district',districtOptions()) + select('Birbaşa rəhbər','supervisor','') +
+    '</div><button>Rolu təsdiqlə</button></form></section>'+
+    '<section class="panel">'+select('İdarə ağacı üçün rayon','tree-area',districtOptions(profile.district_id))+'</section><div id="tree-result"></div>';
+  $('#district select').required=false;
   view.querySelectorAll('[data-district]').forEach(btn=>btn.onclick=()=>{
     const d=district(Number(btn.dataset.district));
     const form=$('#district');
-    for (const name of ['id','name','phone','whatsapp','lat','lng']) form.elements[name].value=d[name] ?? '';
+    for (const name of ['id','name','office_name','phone','whatsapp','lat','lng']) form.elements[name].value=d[name] ?? '';
+    form.elements.service_area.value=d.service_district_id || '';
+    EQControls.refresh();
     $('#district-title').textContent=d.name+' · redaktə';
     form.elements.name.focus();
   });
   $('#district').onreset=()=>{ $('#district-title').textContent='Yeni rayon'; };
   onForm('#district',async value=>{
-    const record={name:value.get('name').trim(),phone:value.get('phone') || null,whatsapp:value.get('whatsapp') || null,
+    const record={name:value.get('name').trim(),office_name:value.get('office_name').trim() || null,service_district_id:Number(value.get('service_area')) || null,phone:value.get('phone') || null,whatsapp:value.get('whatsapp') || null,
       lat:Number(value.get('lat')),lng:Number(value.get('lng'))};
     const id=value.get('id');
     const table=db.from('eq_districts');
@@ -564,14 +750,34 @@ async function admin(generation) {
     notify('Qrup yadda saxlanıldı.');
     await render();
   });
+  const roleForm=$('#roles');
+  const updateSupervisors=selected=>{
+    const role=roleForm.elements.role.value;
+    const areaId=Number(roleForm.elements.district.value);
+    const available=people.filter(p=>p.id!==roleForm.elements.user.value && p.district_id===areaId &&
+      ((p.role==='director' && ['dispatcher','engineer','deputy','crew'].includes(role)) ||
+       (['engineer','deputy'].includes(p.role) && role==='crew')));
+    const control=roleForm.elements.supervisor;
+    control.required=false;
+    control.innerHTML='<option value="">Rəhbər seçilməyib</option>'+options(Object.fromEntries(available.map(p=>[p.id,p.full_name+' · '+roles[p.role]])),selected);
+    EQControls.refresh();
+  };
+  roleForm.elements.role.onchange=()=>updateSupervisors();
+  roleForm.elements.district.onchange=()=>updateSupervisors();
+  updateSupervisors();
+  const area=$('[name=tree-area]');
+  const showTree=()=>{$('#tree-result').innerHTML=staffTree(people,[district(Number(area.value))]);};
+  area.onchange=showTree;
+  showTree();
   $('#roles select[name=user]').onchange=event=>{
     const p=people.find(person=>person.id===event.target.value);
     if (!p) return;
     $('#roles select[name=role]').value=p.role;
     $('#roles select[name=district]').value=p.district_id;
+    updateSupervisors(p.supervisor_id);
   };
   onForm('#roles',async value=>{
-    await rpc('set_role',{p_user:value.get('user'),p_role:value.get('role'),p_district:Number(value.get('district'))});
+    await rpc('staff_set',{p_user:value.get('user'),p_role:value.get('role'),p_district:Number(value.get('district')),p_supervisor:value.get('supervisor') || null});
     notify('Rol yeniləndi.');
     await render();
   });
