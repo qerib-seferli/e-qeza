@@ -1,7 +1,7 @@
-const CACHE = 'eq-shell-v4';
+const CACHE = 'eq-shell-v5';
 const SHELL = ['./', './index.html', './vetendas.html', './dispetcer.html', './icraci.html', './rehber.html', './administrator.html',
-  './assets/js/controls.js?v=3', './assets/js/media.js?v=4', './manifest.webmanifest', './assets/css/app.css?v=4',
-  './assets/vendor/heic2any/heic2any.min.js', './assets/js/config.js', './assets/js/app.js?v=4', './assets/img/e-qeza-logo.webp',
+  './assets/js/controls.js?v=5', './assets/js/media.js?v=4', './manifest.webmanifest', './assets/css/app.css?v=5',
+  './assets/vendor/heic2any/heic2any.min.js', './assets/img/adsea-wave.webp', './assets/img/adsea-loading.webp', './assets/img/eqaza-badge.webp', './assets/img/adsea-crew.webp', './assets/js/config.js', './assets/js/app.js?v=5', './assets/img/e-qeza-logo.webp',
   './assets/img/e-qeza-logo-1x1.webp', './assets/icons/icon-32.png',
   './assets/vendor/leaflet/leaflet.js', './assets/vendor/leaflet/leaflet.css',
   './assets/vendor/supabase/supabase.js', './assets/vendor/inter/wght.css',

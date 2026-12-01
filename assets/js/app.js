@@ -48,24 +48,66 @@ const paths = {
   camera:'M3 7h4l2-3h6l2 3h4v13H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z',
   video:'M3 6h12v12H3z M15 10l6-4v12l-6-4',
   photo:'M3 4h18v16H3z M3 16l5-5 4 4 3-3 6 6 M16 8h1',
-  whatsapp:'M20 11.5a8 8 0 0 1-12 7l-4 1 1-4A8 8 0 1 1 20 11.5z M9 8c0 3 2 5 5 6l1-1 2 1c-1 4-8 0-9-3-1-2 0-4 1-3z',
+  whatsapp:'M12 2a9.8 9.8 0 0 0-8.5 14.7L2 22l5.5-1.4A9.8 9.8 0 1 0 12 2z M8.2 7.2c-.6.1-1.2 1-1.2 2 0 2.2 3.1 5.6 6 6.8 1.8.7 3.5.4 4-1 .2-.5.2-.9-.2-1.1l-2.5-1.2c-.4-.2-.6-.1-.9.2l-.7.9c-.2.2-.5.2-.8 0-1-.5-2.1-1.6-2.7-2.6-.2-.3-.2-.5 0-.7l.7-.8c.2-.2.2-.5.1-.8l-1-2c-.2-.4-.5-.5-.8-.4z',
   phone:'M7 3H4c-2 8 9 19 17 17v-4l-5-2-2 2a15 15 0 0 1-6-6l2-2z'
 };
 const icon = key => '<svg class="ic" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' + paths[key] + '"/></svg>';
 const theme = localStorage.getItem('eq-theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+const themeDrawer=$('.theme-drawer');
+const themeHandle=$('#theme');
+const themeChoices=$('#theme-choices');
 function applyTheme(value) {
-  document.documentElement.dataset.theme = value;
-  const label=value==='dark'?'Açıq temaya keç':'Qaranlıq temaya keç';
-  $('#theme').innerHTML=icon(value==='dark'?'sun':'moon');
-  $('#theme').setAttribute('aria-label',label);
-  $('#theme').title=label;
+  document.documentElement.dataset.theme=value;
+  themeHandle.innerHTML=icon(value==='dark'?'moon':'sun');
+  themeChoices.querySelectorAll('button').forEach(button=>{
+    button.setAttribute('aria-pressed',String(button.dataset.themeValue===value));
+  });
+}
+function showThemeDrawer(open) {
+  themeDrawer.classList.toggle('is-open',open);
+  themeHandle.setAttribute('aria-expanded',String(open));
+  themeChoices.inert=!open;
 }
 applyTheme(theme);
-$('#theme').onclick = () => {
-  const value = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-  localStorage.setItem('eq-theme', value);
+showThemeDrawer(false);
+themeHandle.onclick=()=>showThemeDrawer(!themeDrawer.classList.contains('is-open'));
+themeChoices.onclick=event=>{
+  const button=event.target.closest('[data-theme-value]');
+  if(!button) return;
+  const value=button.dataset.themeValue;
+  localStorage.setItem('eq-theme',value);
   applyTheme(value);
+  showThemeDrawer(false);
+  themeHandle.focus({preventScroll:true});
 };
+let themeStart;
+let ignoreThemeClickUntil=0;
+themeHandle.addEventListener('pointerdown',event=>{
+  themeStart=event.clientX;
+  themeHandle.setPointerCapture(event.pointerId);
+});
+themeHandle.addEventListener('pointerup',event=>{
+  if(themeStart===undefined) return;
+  const delta=event.clientX-themeStart;
+  themeStart=undefined;
+  if(Math.abs(delta)<18) return;
+  ignoreThemeClickUntil=Date.now()+350;
+  showThemeDrawer(delta<0);
+});
+themeHandle.addEventListener('pointercancel',()=>{themeStart=undefined;});
+themeHandle.addEventListener('click',event=>{
+  if(Date.now()<ignoreThemeClickUntil) event.stopImmediatePropagation();
+},true);
+document.addEventListener('pointerdown',event=>{
+  if(!themeDrawer.contains(event.target)) showThemeDrawer(false);
+});
+document.addEventListener('keydown',event=>{
+  if(event.key==='Escape' && themeDrawer.classList.contains('is-open')) {
+    showThemeDrawer(false);
+    themeHandle.focus({preventScroll:true});
+  }
+});
+const loading = '<div class="app-loading" role="status"><img src="./assets/img/adsea-loading.webp" alt="Yüklənir…" width="100" height="100"></div>';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let recovering = new URLSearchParams(location.hash.slice(1)).get('type')==='recovery';
 db?.auth.onAuthStateChange(event=>{ if(event==='PASSWORD_RECOVERY') recovering=true; });
@@ -193,7 +235,7 @@ async function render() {
   if (!profile) return profilePage(true);
   view.oninput = null;
   navLinks(route.startsWith('report/') ? 'reports' : route);
-  view.innerHTML = '<p class="muted">Yüklənir…</p>';
+  view.innerHTML = loading;
   try {
     if (route === 'home') return await home(generation);
     if (route === 'office' && profile.role==='citizen') return await officeMap(generation);
@@ -255,7 +297,7 @@ function auth() {
   const signup=authMode==='signup';
   const recovery=authMode==='recover';
   const email=field('E-poçt','email','email','required autocomplete="email" autocapitalize="none"');
-  view.innerHTML='<section class="panel auth"><img class="auth-logo" src="./assets/img/e-qeza-logo-1x1.webp" alt=""><h1>e-Qəza</h1>'+
+  view.innerHTML='<section class="panel auth"><h1 class="auth-brand"><img src="./assets/img/eqaza-badge.webp" alt="e-Qəza"></h1>'+
     '<div class="switch"><button id="login" class="'+(signup || recovery?'ghost':'')+'">Daxil ol</button><button id="signup" class="'+
     (signup?'':'ghost')+'">Qeydiyyat</button></div><form id="auth">'+
     (signup ? '<div class="coordinate-fields">'+field('Ad','first_name','text','required maxlength="59" autocomplete="given-name"')+
@@ -265,7 +307,7 @@ function auth() {
     email+(recovery?'':passwordField('Şifrə',signup?'new-password':'current-password'))+
     (signup?'<label class="check"><input name="consent" required type="checkbox">Müraciətin göndərilməsi üçün məlumatlarımın işlənməsinə razıyam.</label>':'')+
     '<button type="submit">'+(signup?'Qeydiyyatdan keç':recovery?'Bərpa keçidi göndər':'Daxil ol')+'</button></form>'+
-    (!signup&&!recovery?'<p><button class="ghost" id="forgot" type="button">Şifrəni unutdum</button></p>':'')+
+    (!signup&&!recovery?'<button class="ghost" id="forgot" type="button">Şifrəni unutdum</button>':'')+
     '<p id="auth-info" class="muted" aria-live="polite"></p></section>';
   $('#signup').onclick=()=>{authMode='signup';auth();};
   $('#login').onclick=()=>{authMode='login';auth();};
@@ -312,10 +354,18 @@ function profilePage(initial) {
     try { await data(db.auth.signOut()); reportDraft = null; await init(); } catch (error) { notify(error.message); }
   };
 }
+const staffDistrictLocked=()=>!['admin','citizen'].includes(profile.role);
+function reportDistrictFilter() {
+  return staffDistrictLocked()
+    ? field('Rayon','district','text','readonly value="'+esc(district(profile.district_id)?.name || '—')+'"')
+    : select('Rayon','district','<option value="all">Bütün görünən rayonlar</option>'+districtOptions());
+}
 async function getReports() {
   const result = [];
   for (let offset=0; ; offset+=500) {
-    const batch = await data(db.from('eq_reports').select('*').neq('status','draft').order('number',{ascending:false}).range(offset,offset+499));
+    let query=db.from('eq_reports').select('*').neq('status','draft');
+    if(staffDistrictLocked()) query=query.eq('district_id',profile.district_id);
+    const batch=await data(query.order('number',{ascending:false}).range(offset,offset+499));
     result.push(...batch);
     if (batch.length < 500) return result;
   }
@@ -344,13 +394,13 @@ async function home(generation) {
   const contact = (label,url,key) => '<a class="button office-action '+key+'"'+
     (url?' href="'+esc(url)+'"':' aria-disabled="true"')+'>'+icon(key)+label+'</a>';
   view.innerHTML = '<section class="hero citizen-hero"><div><p>' + esc(d?.name) + '</p><h1>Qəza bildir</h1><p>Su qəzasını aidiyyəti rayon idarəsinə göndər.</p></div>'+
-    '<img src="./assets/img/e-qeza-logo-1x1.webp" alt="">'+b('Yeni müraciət','new','water')+'</section>' +
-    tile('Qəza xəritəsi','map','map') +
+    '<img class="crew-art" src="./assets/img/adsea-crew.webp" alt="">'+b('Yeni müraciət','new','water')+'</section>' +
     '<section class="panel"><h2>Rayon idarəsi ilə əlaqə</h2>'+(office?.office_name?'<p class="office-name">'+esc(office.office_name)+'</p>':'')+
     (office?.office_address?'<p class="muted">'+esc(office.office_address)+'</p>':'')+'<div class="office-actions">'+
     contact('Zəng et',office?.phone && 'tel:'+office.phone,'phone')+
     contact('WhatsApp',office?.whatsapp && 'https://wa.me/'+office.whatsapp.slice(1),'whatsapp')+
     contact('Konum',office?'#office':null,'map')+'</div></section>'+
+    tile('Qəza xəritəsi','map','map')+
     '<section class="panel"><h2>Son müraciət</h2>' + reportTable(reports.slice(0,1)) + '</section>';
 }
 async function officeMap(generation) {
@@ -378,11 +428,11 @@ function reportsPage(reports) {
   view.innerHTML = page(profile.role === 'citizen' ? 'Müraciətlərim' : 'Müraciətlər') +
     '<section class="panel"><div class="fields">' + field('Axtar','query','search','id="query" placeholder="Nömrə, növ və ya küçə"') +
     select('Status','status','<option value="all">Hamısı</option><option value="active">Aktiv</option><option value="closed">Tamamlanmış</option>' + options(Object.fromEntries(Object.entries(statuses).map(([k,v])=>[k,v[0]])))) +
-    select('Rayon','district','<option value="all">Bütün görünən rayonlar</option>' + districtOptions()) + '</div></section><section class="panel" id="report-results"></section>';
+    reportDistrictFilter() + '</div></section><section class="panel" id="report-results"></section>';
   const filter = () => {
     const q = $('#query').value.trim().toLocaleLowerCase('az');
     const status = $('select[name=status]').value;
-    const d = $('select[name=district]').value;
+    const d = staffDistrictLocked()?'all':$('[name=district]').value;
     $('#report-results').innerHTML = reportTable(reports.filter(r =>
       (d === 'all' || Number(d) === r.incident_district_id) &&
       (status === 'all' || (status === 'active' && !terminal(r)) || (status === 'closed' && terminal(r)) || status === r.status || (status === 'overdue' && overdue(r))) &&
@@ -526,7 +576,7 @@ function bindMedia(form,imagesOnly=false) {
 function newReport() {
   const d = district(profile.district_id);
   view.innerHTML = page('Qəza bildir') + '<section class="panel"><form id="new-report"><div class="fields mobile-pairs">' +
-    select('Sahə *','category','<option value=>Yüklənir…</option>') + select('Qəza növü *','kind','') +
+    select('Sahə *','category','<option value="">Sahə seçin</option>') + select('Qəza növü *','kind','') +
     select('Qəza rayonu *','district',districtOptions(d?.id)) + field('Ünvan və küçə *','address','text','required minlength="3" maxlength="200"') + '</div>' +
     '<label>Açıqlama *<textarea name="description" required maxlength="100"></textarea><small id="characters">0 / 100</small></label>' +
     mediaPicker() +
@@ -567,7 +617,9 @@ function newReport() {
   };
   async function loadAreas() {
     const request=++areaRequest;
-    areaSelect.innerHTML='<option value="">Yüklənir…</option>';
+    areaSelect.innerHTML='<option value="">Sahə seçin</option>';
+    areaSelect.disabled=true;
+    reportForm.classList.add('areas-loading');
     areas=[];
     updateKinds();
     const districtId=Number(reportForm.elements.district.value);
@@ -582,7 +634,11 @@ function newReport() {
       areaSelect.innerHTML='<option value="">Sahələr yüklənmədi</option>';
       throw error;
     } finally {
-      if(reportForm.isConnected && request===areaRequest) updateKinds();
+      if(reportForm.isConnected && request===areaRequest) {
+        areaSelect.disabled=false;
+        reportForm.classList.remove('areas-loading');
+        updateKinds();
+      }
     }
   }
   areaSelect.onchange=updateKinds;
@@ -590,6 +646,7 @@ function newReport() {
   $('[name=description]').oninput = event => { $('#characters').textContent = event.target.value.length + ' / 100'; };
   const prepareMedia=bindMedia($('#new-report'));
   onForm('#new-report',async values => {
+    if (!areas.some(area=>String(area.id)===values.get('category'))) throw Error('Aktiv sahə seçin.');
     const files=await prepareMedia();
     const args = {p_group:Number(values.get('category')),p_kind:values.get('kind'),p_district:Number(values.get('district')),
       p_address:values.get('address'),p_description:values.get('description'),p_lat:Number(values.get('lat')),p_lng:Number(values.get('lng'))};
@@ -612,7 +669,9 @@ function newReport() {
 }
 async function reportDetail(id,generation) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) throw Error('Müraciət nömrəsi etibarsızdır.');
-  const r = await data(db.from('eq_reports').select('*').eq('id',id).neq('status','draft').maybeSingle());
+  let query=db.from('eq_reports').select('*').eq('id',id).neq('status','draft');
+  if(staffDistrictLocked()) query=query.eq('district_id',profile.district_id);
+  const r=await data(query.maybeSingle());
   if (!r) throw Error('Müraciət tapılmadı və ya giriş icazəniz yoxdur.');
   const executor = (['engineer','deputy'].includes(profile.role) && r.assignee_id === profile.id) || (profile.role === 'crew' && r.crew_id === profile.id);
   const active = !terminal(r);
@@ -686,45 +745,55 @@ async function reportDetail(id,generation) {
     }
     });
   }
-  const items = [...r.media,...r.result_media];
-  const signed = await Promise.all(items.map(async path => {
-    try { return {path,url:(await data(db.storage.from('eq-media').createSignedUrl(path,300))).signedUrl}; }
-    catch { return {path}; }
-  }));
-  if (generation !== routeGeneration) return;
+  const items=[...r.media,...r.result_media];
+  const deferred=outcome(r)==='completed';
   const videoPath=path=>/\.(mp4|webm|mov)$/i.test(path);
-  const mediaBlock=(heading,list,offset)=>list.length?'<h3>'+heading+'</h3><div class="media">'+list.map(({path,url},index)=>
-    !url?'<span class="muted">Media açıla bilmədi.</span>':
-    '<button type="button" class="media-open" data-attachment="'+(offset+index)+'" aria-label="'+(videoPath(path)?'Videonu aç':'Fotonu aç')+'">'+
-    (videoPath(path)?'<video muted playsinline preload="metadata" src="'+esc(url)+'"></video><span aria-hidden="true">▶</span>':
-     '<img loading="lazy" src="'+esc(url)+'" alt="">')+'</button>').join('')+'</div>':'';
+  const signedUrl=async path=>(await data(db.storage.from('eq-media').createSignedUrl(path,300))).signedUrl;
+  const urls=deferred?[]:await Promise.all(items.map(path=>signedUrl(path).catch(()=>null)));
+  if(generation!==routeGeneration) return;
+  const mediaBlock=(heading,list,offset)=>list.length?'<h3>'+heading+'</h3><div class="media">'+list.map((path,index)=>{
+    const itemIndex=offset+index;
+    const video=videoPath(path);
+    const url=urls[itemIndex];
+    const preview=video?'<video muted playsinline preload="metadata" src="'+esc(url)+'"></video><span aria-hidden="true">▶</span>':
+      '<img loading="lazy" src="'+esc(url)+'" alt="">';
+    return '<button type="button" class="'+(url?'media-open':'ghost')+'" data-attachment="'+itemIndex+'" aria-label="'+
+      (video?'Videoya bax':'Şəklə bax')+' '+(index+1)+'">'+
+      (url?preview:icon(video?'video':'photo')+(video?'Videoya bax':'Şəklə bax')+' '+(index+1))+'</button>';
+  }).join('')+'</div>':'';
   const attachments=$('#attachments');
-  attachments.innerHTML=mediaBlock('Müraciətin mediası',signed.slice(0,r.media.length),0)+
-    mediaBlock('İcra fotoları',signed.slice(r.media.length),r.media.length);
-  attachments.onclick=async event=>{
+  attachments.innerHTML=mediaBlock('Müraciətin mediası',r.media,0)+mediaBlock('İcra fotoları',r.result_media,r.media.length);
+  attachments.onclick=event=>{
     const button=event.target.closest('[data-attachment]');
-    if (!button || button.disabled) return;
-    const {path}=signed[Number(button.dataset.attachment)];
-    button.disabled=true;
-    try {
-      const {signedUrl}=await data(db.storage.from('eq-media').createSignedUrl(path,300));
-      if(button.isConnected) openMedia(signedUrl,videoPath(path));
-    } catch(error) {notify(error.message);}
-    finally {button.disabled=false;}
+    if (!button || view.querySelector('.media-dialog[open]')) return;
+    const path=items[Number(button.dataset.attachment)];
+    openMedia(()=>signedUrl(path),videoPath(path));
   };
 }
-function openMedia(url,video) {
+function openMedia(getUrl,video) {
   const dialog=document.createElement('dialog');
   dialog.className='media-dialog';
   dialog.setAttribute('aria-label',video?'Video':'Foto');
   dialog.innerHTML='<button type="button" class="media-close" aria-label="Bağla">×</button>'+
-    (video?'<video controls autoplay playsinline></video>':'<img alt="Müraciət fotosu">');
-  dialog.querySelector(video?'video':'img').src=url;
+    '<div class="media-stage">'+loading+'<p class="media-error" hidden>Media açıla bilmədi.</p>'+
+    (video?'<video controls autoplay playsinline hidden></video>':'<img class="media-full" alt="Müraciət fotosu" hidden>')+'</div>';
+  const media=dialog.querySelector(video?'video':'.media-full');
+  const status=dialog.querySelector('.app-loading');
+  const fail=()=>{
+    status.hidden=true;
+    dialog.querySelector('.media-error').hidden=false;
+  };
+  media.addEventListener(video?'loadeddata':'load',()=>{
+    status.hidden=true;
+    media.hidden=false;
+  },{once:true});
+  media.addEventListener('error',fail,{once:true});
   dialog.querySelector('button').onclick=()=>dialog.close();
   dialog.onclick=event=>{if(event.target===dialog) dialog.close();};
   dialog.addEventListener('close',()=>dialog.remove(),{once:true});
   view.append(dialog);
   dialog.showModal();
+  getUrl().then(url=>{if(dialog.open) media.src=url;}).catch(()=>{if(dialog.open) fail();});
 }
 function kpis(reports) {
   return '<div class="grid kpi-grid">' + [
@@ -746,13 +815,13 @@ async function analytics(reports) {
   const today = bakuDay(Date.now());
   view.innerHTML = page('İcra hesabatı') +
     '<section class="panel"><div class="fields mobile-pairs">' + field('Başlanğıc tarixi','from','date','value="' + today.slice(0,7) + '-01"') + field('Son tarix','to','date','value="' + today + '"') +
-    select('Rayon','district','<option value="all">Bütün görünən rayonlar</option>' + districtOptions()) +
+    reportDistrictFilter() +
     select('Tarix üzrə','basis',options({created:'Müraciət tarixi',assigned:'Təyinat tarixi'})) + '</div><p></p><button id="csv">CSV ixrac et</button></section><div id="stats"></div>';
   let csvRows = [];
   const filter = () => {
     const from = $('[name=from]').value;
     const to = $('[name=to]').value;
-    const districtFilter = $('[name=district]').value;
+    const districtFilter=staffDistrictLocked()?String(profile.district_id):$('[name=district]').value;
     const basis = $('[name=basis]').value;
     const current = reports.filter(r => {
       const timestamp = basis === 'assigned' ? r.assigned_at : r.created_at;

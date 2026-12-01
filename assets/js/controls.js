@@ -4,7 +4,19 @@ window.EQControls = (() => {
   const dialog=document.querySelector('#select-dialog');
   const search=dialog.querySelector('input');
   const list=dialog.querySelector('.select-options');
-  let active, trigger;
+  let active, trigger, scrollLock;
+  function lockBackground() {
+    scrollLock={y:window.scrollY,url:location.href};
+    document.body.style.setProperty('--dialog-scroll-top',-scrollLock.y+'px');
+    document.documentElement.classList.add('select-modal-open');
+  }
+  function unlockBackground() {
+    if(!scrollLock) return;
+    document.documentElement.classList.remove('select-modal-open');
+    document.body.style.removeProperty('--dialog-scroll-top');
+    if(location.href===scrollLock.url) window.scrollTo(0,scrollLock.y);
+    scrollLock=null;
+  }
   function sync(select) {
     const button=select.nextElementSibling;
     if (!button?.classList.contains('select-trigger')) return;
@@ -52,6 +64,7 @@ window.EQControls = (() => {
           search.hidden=!userPicker && select.options.length<9;
           search.value='';
           renderOptions();
+          lockBackground();
           dialog.showModal();
           dialog.querySelector('[data-close]').focus();
         };
@@ -74,7 +87,7 @@ window.EQControls = (() => {
   scope.addEventListener('reset',()=>setTimeout(refresh,0));
   search.addEventListener('input',renderOptions);
   dialog.querySelector('[data-close]').onclick=()=>dialog.close();
-  dialog.addEventListener('close',()=>{trigger?.focus(); active=null; trigger=null;});
+  dialog.addEventListener('close',()=>{unlockBackground(); trigger?.focus({preventScroll:true}); active=null; trigger=null;});
   dialog.addEventListener('click',event=>{if(event.target===dialog) dialog.close();});
   return {refresh};
 })();
