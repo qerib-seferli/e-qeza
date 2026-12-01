@@ -2,6 +2,13 @@
 const $ = selector => document.querySelector(selector);
 const view = $('#view');
 const nav = $('#nav');
+const imageArea='img, .brand, .auth-brand, .app-loading, .media-preview, .media-open, .media-stage, #splash';
+document.addEventListener('contextmenu',event=>{
+  if(event.target.closest?.(imageArea)) event.preventDefault();
+});
+document.addEventListener('dragstart',event=>{
+  if(event.target.closest?.(imageArea)) event.preventDefault();
+});
 const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 if (standalone) {
   document.documentElement.classList.add('standalone');
@@ -107,7 +114,7 @@ document.addEventListener('keydown',event=>{
     themeHandle.focus({preventScroll:true});
   }
 });
-const loading = '<div class="app-loading" role="status"><img src="./assets/img/adsea-loading.webp" alt="Yüklənir…" width="100" height="100"></div>';
+const loading = '<div class="app-loading" role="status"><img src="./assets/img/adsea-loading.webp" alt="Yüklənir…" width="144" height="144"></div>';
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let recovering = new URLSearchParams(location.hash.slice(1)).get('type')==='recovery';
 db?.auth.onAuthStateChange(event=>{ if(event==='PASSWORD_RECOVERY') recovering=true; });
@@ -336,8 +343,14 @@ function profilePage(initial) {
     '<div class="fields">' + field('Ad və soyad *','name','text','required maxlength="120" minlength="2" autocomplete="name" value="' + esc(profile?.full_name) + '"') +
     field('Telefon' + ((!profile || profile.role==='citizen')?' *':''),'phone','tel',((!profile || profile.role==='citizen')?'required ':'')+'placeholder="+994501234567" autocomplete="tel" value="' + esc(profile?.phone) + '"') +
     select('Yaşayış rayonu *','district','<option value="">Rayon seç</option>' + districtOptions(profile?.district_id)) + '</div><button type="submit">Yadda saxla</button></form></section>' +
+    (!initial && profile?.role==='citizen' ?
+      '<section class="panel citizen-rules"><h2>Müraciət qaydaları</h2><ul>'+
+      '<li>Qəzanın baş verdiyi rayonu, ünvanı və xəritədə dəqiq nöqtəni göstərin.</li>'+
+      '<li>Problemi qısa izah edin. Lazım gəlsə 3-dək şəkil və ya 30 saniyəyədək 1 video əlavə edin.</li>'+
+      '<li>Foto və videoda başqalarının şəxsi məlumatlarının görünməməsinə diqqət edin.</li>'+
+      '<li>Müraciətin vəziyyətini «Müraciətlər» bölməsindən izləyin.</li></ul></section>' : '') +
     (initial ? '' : '<section class="panel"><h2>Şifrəni dəyiş</h2><form id="password">' + passwordField('Yeni şifrə','new-password') + '<button>Şifrəni yenilə</button></form></section>') +
-    '<button class="danger" id="sign-out">Hesabdan çıx</button>';
+    '<div class="profile-actions"><button class="danger" id="sign-out">Hesabdan çıx</button></div>';
   if (profile && profile.role !== 'citizen') $('#profile-form select').disabled = true;
   onForm('#profile-form', async values => {
     await rpc('profile',{p_name:values.get('name'),p_phone:values.get('phone') ? normalizedPhone(values.get('phone')) : null,p_district:Number(values.get('district') || profile?.district_id)});
@@ -412,7 +425,7 @@ async function officeMap(generation) {
   if (!office) return;
   view.innerHTML=page('Rayon idarəsinin konumu')+'<section class="panel"><h2>'+esc(office.office_name||office.name)+'</h2>'+
     (office.office_address?'<p class="muted">'+esc(office.office_address)+'</p>':'')+'<div id="office-location" class="map"></div>'+
-    '<a class="button ghost" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(office.lat+','+office.lng)+'" target="_blank" rel="noopener">Xəritə tətbiqində aç</a></section>';
+    '<a class="button ghost office-map-launch" href="https://www.google.com/maps/search/?api=1&amp;query='+encodeURIComponent(office.lat+','+office.lng)+'" target="_blank" rel="noopener">Xəritə tətbiqində aç</a></section>';
   const point=[office.lat,office.lng];
   const map=createMap('office-location',point,16);
   if(map) L.marker(point).addTo(map).bindPopup(esc(office.office_name||office.name)).openPopup();
@@ -480,12 +493,14 @@ async function uploadFiles(id, stage, files) {
   return paths;
 }
 function mediaPicker(imagesOnly=false) {
-  const picker=(name,label,key,accept,attrs='')=>'<label class="button ghost media-pick">'+icon(key)+label+
-    '<input type="file" name="'+name+'" aria-label="'+label+'" accept="'+accept+'" '+attrs+'></label>';
+  const picker=(name,label,icons,accept,attrs='',accessibleLabel=label)=>
+    '<label class="button ghost media-pick"><span class="picker-icons">'+icons.map(icon).join('')+'</span>'+label+
+    '<input type="file" name="'+name+'" aria-label="'+accessibleLabel+'" accept="'+accept+'" '+attrs+'></label>';
   return '<div class="media-picker"><div class="actions">'+
-    picker('gallery',imagesOnly?'Şəkil seç':'Foto / video seç','photo',imagesOnly?'image/*':'image/*,video/mp4,video/quicktime,video/webm','multiple')+
-    picker('camera','Foto çək','camera','image/*','capture="environment"')+
-    (imagesOnly?'':picker('video-camera','Video çək','video','video/*','capture="environment"'))+
+    picker('gallery',imagesOnly?'Şəkil seç':'Seç',imagesOnly?['photo']:['photo','video'],
+      imagesOnly?'image/*':'image/*,video/mp4,video/quicktime,video/webm','multiple',imagesOnly?'Şəkil seç':'Foto və ya video seç')+
+    picker('camera','Foto çək',['camera'],'image/*','capture="environment"')+
+    (imagesOnly?'':picker('video-camera','Video çək',['video'],'video/*','capture="environment"'))+
     '</div><small>Maksimum 3 şəkil'+(imagesOnly?' və ya daha az.':' və ya 30 saniyəlik 1 video.')+
     '</small><div class="media-selection" aria-live="polite"></div><p class="media-progress muted" aria-live="polite" hidden></p></div>';
 }
