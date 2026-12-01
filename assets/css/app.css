@@ -196,3 +196,28 @@ img:not(.leaflet-marker-icon){pointer-events:none}
 @media(max-width:760px),(display-mode:standalone){
   .office-map-launch{width:100%}
 }
+
+/* Kompüter */
+.citizen-hero > .crew-art {
+  grid-area: auto;
+  right: 24px;
+  bottom: 12px;
+  width: 145px;
+  height: min(220px, calc(100% - 24px));
+  object-fit: contain;
+  object-position: right bottom;
+}
+
+/* Telefon və quraşdırılmış PWA */
+@media (max-width: 760px), (display-mode: standalone) {
+  .citizen-hero {
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 43%);
+  }
+
+  .citizen-hero > .crew-art {
+    right: 12px;
+    bottom: -18px;
+    width: min(46%, 170px);
+    height: calc(100% - 8px);
+  }
+}
