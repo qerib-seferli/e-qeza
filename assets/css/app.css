@@ -216,7 +216,7 @@ img:not(.leaflet-marker-icon){pointer-events:none}
 
   .citizen-hero > .crew-art {
     right: 12px;
-    bottom: -18px;
+    bottom: -8px;
     width: min(46%, 170px);
     height: calc(100% - 8px);
   }
